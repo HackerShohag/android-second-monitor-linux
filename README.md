@@ -1,4 +1,4 @@
-# USBDisplayAOA
+# USBDisplayAOA (Android Second Monitor)
 
 Use an Android phone as a real external monitor for a Linux PC, over the USB cable.
 
