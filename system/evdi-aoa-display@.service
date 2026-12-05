@@ -12,4 +12,4 @@ After=graphical-session.target
 Type=simple
 ExecStart=/usr/local/bin/evdi-aoa-display --serial %I
 Restart=on-failure
-RestartSec=2
+RestartSec=5

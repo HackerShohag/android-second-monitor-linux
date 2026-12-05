@@ -127,6 +127,13 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Se
         stopSession(false);
         unregisterReceiver(receiver);
         super.onDestroy();
+        if (isFinishing()) {
+            // Some f_accessory drivers never wake a pending read() when the
+            // cable is pulled; that thread would keep /dev/usb_accessory open
+            // and Android could not start the next accessory session. Ending
+            // the process is the only way to release it.
+            android.os.Process.killProcess(android.os.Process.myPid());
+        }
     }
 
     @Override

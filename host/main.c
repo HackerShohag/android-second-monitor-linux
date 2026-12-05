@@ -33,6 +33,8 @@
 #define VIDEO_WRITE_TMO_MS 3000 /* phone stalled this long = gone */
 #define CTRL_WRITE_TMO_MS  200
 #define SWITCH_TIMEOUT_MS  10000
+#define SETTLE_MS          1000  /* after plug-in, before the AOA request */
+#define REENUM_WAIT_MS     4000  /* per AOA request, before trying again */
 
 int g_verbose;
 static volatile sig_atomic_t g_quit;
@@ -578,7 +580,7 @@ static bool run_session(struct app *a, libusb_device *dev, bool fresh)
 	display_disconnect(a);
 	aoa_close(&a->dev);
 	if (!reset)
-		log_info(a->dev_gone ? "phone disconnected" : "session closed");
+		log_info("%s", a->dev_gone ? "phone disconnected" : "session closed");
 	return reset;
 }
 
@@ -627,7 +629,8 @@ int main(int argc, char **argv)
 	};
 	struct sigaction sa = { .sa_handler = on_signal };
 	int c, switches = 0, rc = 0;
-	bool fresh = false;
+	bool fresh = false, gave_up = false;
+	uint64_t seen_normal_ms = 0, next_switch_ms = 0;
 	uint64_t deadline;
 
 	while ((c = getopt_long(argc, argv, "s:b:f:e:w:tvVh", opts, NULL)) != -1) {
@@ -687,22 +690,42 @@ int main(int argc, char **argv)
 			continue;
 		}
 		if (fr == FIND_NORMAL) {
-			if (++switches > 3) {
-				log_err("phone %s refuses to enter accessory mode", a.serial_found);
+			uint64_t now = now_ms();
+
+			if (!seen_normal_ms)
+				seen_normal_ms = now;
+			deadline = now + SWITCH_TIMEOUT_MS;
+			/* let Android finish configuring USB after plug-in, and give
+			 * it time to re-enumerate after each request: re-sending too
+			 * early restarts its switch */
+			if (now - seen_normal_ms < SETTLE_MS || now < next_switch_ms) {
 				libusb_unref_device(dev);
-				rc = 1;
-				break;
+				sleep_ms(250);
+				continue;
 			}
+			if (switches >= 3) {
+				if (!gave_up)
+					log_err("phone %s does not enter accessory mode; unplug and "
+						"replug it (the phone app may be stuck)", a.serial_found);
+				gave_up = true;
+				/* stay quiet until it is unplugged, then exit cleanly */
+				deadline = now + (uint64_t)a.grace_s * 1000;
+				libusb_unref_device(dev);
+				sleep_ms(1000);
+				continue;
+			}
+			switches++;
 			log_info("switching phone %s to accessory mode", a.serial_found);
 			aoa_switch(dev);
 			libusb_unref_device(dev);
-			deadline = now_ms() + SWITCH_TIMEOUT_MS;
+			next_switch_ms = now + REENUM_WAIT_MS;
 			fresh = true;
-			sleep_ms(500);
 			continue;
 		}
 
 		switches = 0;
+		gave_up = false;
+		seen_normal_ms = next_switch_ms = 0;
 		fresh = run_session(&a, dev, fresh);
 		libusb_unref_device(dev);
 		deadline = now_ms() + (uint64_t)a.grace_s * 1000;
