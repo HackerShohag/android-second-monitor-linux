@@ -15,6 +15,7 @@ MODPROBE=/etc/modprobe.d/evdi-aoa-display.conf
 MODLOAD=/etc/modules-load.d/evdi-aoa-display.conf
 LIBDIR=/usr/local/lib/evdi-aoa-display
 HOOK=/etc/pacman.d/hooks/60-evdi-aoa-display.hook
+PHONES=/etc/evdi-aoa-display/phones
 HERE=$(cd "$(dirname "$0")" && pwd)
 
 die() { echo "error: $*" >&2; exit 1; }
@@ -25,7 +26,7 @@ if [ "${1:-}" = "--uninstall" ]; then
         echo "enrolled: ${s#evdi-aoa-display@}"
     done
     rm -f "$BIN" "$UNIT" "$RULES" "$MODPROBE" "$MODLOAD" "$HOOK"
-    rm -rf "$LIBDIR"
+    rm -rf "$LIBDIR" "${PHONES%/*}"
     udevadm control --reload-rules
     echo "uninstalled (the evdi module stays loaded until reboot;"
     echo "reinstall evdi-dkms to drop the evdi format patch)"
@@ -51,11 +52,16 @@ detect_serials() {
     done | sort -u
 }
 
-serials=("$@")
-[ ${#serials[@]} -gt 0 ] || mapfile -t serials < <(detect_serials)
-# keep phones enrolled earlier
-mapfile -t -O "${#serials[@]}" serials < <(grep -o 'ATTR{serial}=="[^"]*"' "$RULES" 2>/dev/null | cut -d'"' -f2)
-mapfile -t serials < <(printf '%s\n' "${serials[@]}" | grep -E '^[A-Za-z0-9._-]+$' | sort -u)
+# Enrollment order is kept stable: each phone's position picks its evdi output,
+# so its connector name (and the desktop's saved layout for it) never changes.
+# Phones enrolled earlier come first, then the given (or detected) new ones.
+new=("$@")
+[ ${#new[@]} -gt 0 ] || mapfile -t new < <(detect_serials)
+mapfile -t serials < <(
+    { grep -v '^#' "$PHONES" 2>/dev/null || true
+      printf '%s\n' "${new[@]}"
+      grep -o 'ATTR{serial}=="[^"]*"' "$RULES" 2>/dev/null | cut -d'"' -f2 || true
+    } | grep -E '^[A-Za-z0-9._-]+$' | awk '!seen[$0]++')
 [ ${#serials[@]} -gt 0 ] || die "no phone found: connect it with USB debugging on, or pass its serial"
 
 install -Dm755 "$HERE/build/evdi-aoa-display" "$BIN"
@@ -66,6 +72,12 @@ if [ -d /etc/pacman.d ]; then
 fi
 "$LIBDIR/evdi-patch.sh" --rebuild
 install -Dm644 "$HERE/system/evdi-aoa-display@.service" "$UNIT"
+install -d "${PHONES%/*}"
+{
+    echo "# Phones enrolled by evdi-aoa-display's install.sh, in enrollment order."
+    echo "# Line N uses the Nth evdi output. Keep the order; append new phones."
+    printf '%s\n' "${serials[@]}"
+} > "$PHONES"
 install -Dm644 /dev/null "$MODLOAD" && echo evdi > "$MODLOAD"
 sed "s/initial_device_count=1/initial_device_count=${#serials[@]}/" \
     "$HERE/system/evdi-aoa-display.conf" > "$MODPROBE"

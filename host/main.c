@@ -28,7 +28,8 @@
 #include <time.h>
 #include <unistd.h>
 
-#define VERSION "1.0.0"
+#define VERSION "1.1.0"
+#define PHONES_FILE "/etc/evdi-aoa-display/phones"
 
 #define PING_INTERVAL_MS   500
 #define VIDEO_WRITE_TMO_MS 3000 /* phone stalled this long = gone */
@@ -277,26 +278,64 @@ static void *sender_main(void *arg)
 
 /* ------------------------------------------------------------------- evdi */
 
+/* Position of this phone in the enrollment list written by install.sh, or -1.
+ * Each phone always takes the same evdi output, so its connector name stays
+ * the same and the desktop restores its saved layout (orientation, mode). */
+static int phone_slot(const char *serial)
+{
+	char line[256];
+	int i = 0, slot = -1;
+	FILE *f;
+
+	if (!serial || !(f = fopen(PHONES_FILE, "r")))
+		return -1;
+	while (slot < 0 && fgets(line, sizeof(line), f)) {
+		line[strcspn(line, " \t\r\n#")] = 0;
+		if (!*line)
+			continue;
+		if (strcmp(line, serial) == 0)
+			slot = i;
+		i++;
+	}
+	fclose(f);
+	return slot;
+}
+
+static bool evdi_try(struct app *a, int i)
+{
+	/* libevdi opens the card and drops DRM master so the compositor
+	 * can take it; never open the card node ourselves first (that
+	 * would make us master and GNOME could not reopen it). */
+	a->evdi = evdi_open(i);
+	if (a->evdi == EVDI_INVALID_HANDLE)
+		return false;
+	/* one daemon per evdi card, even across processes */
+	if (flock(evdi_get_event_ready(a->evdi), LOCK_EX | LOCK_NB) != 0) {
+		evdi_close(a->evdi);
+		a->evdi = EVDI_INVALID_HANDLE;
+		return false;
+	}
+	a->evdi_index = i;
+	log_info("using evdi device /dev/dri/card%d", i);
+	return true;
+}
+
 static int evdi_acquire(struct app *a)
 {
-	for (int i = 0; i < 64; i++) {
-		if (evdi_check_device(i) != AVAILABLE)
-			continue;
-		/* libevdi opens the card and drops DRM master so the compositor
-		 * can take it; never open the card node ourselves first (that
-		 * would make us master and GNOME could not reopen it). */
-		a->evdi = evdi_open(i);
-		if (a->evdi == EVDI_INVALID_HANDLE)
-			continue;
-		/* one daemon per evdi card, even across processes */
-		if (flock(evdi_get_event_ready(a->evdi), LOCK_EX | LOCK_NB) != 0) {
-			evdi_close(a->evdi);
-			a->evdi = EVDI_INVALID_HANDLE;
-			continue;
-		}
-		a->evdi_index = i;
-		log_info("using evdi device /dev/dri/card%d", i);
+	int cards[64], n = 0, slot = phone_slot(a->serial);
+
+	for (int i = 0; i < 64; i++)
+		if (evdi_check_device(i) == AVAILABLE)
+			cards[n++] = i;
+	if (slot >= 0 && slot < n && evdi_try(a, cards[slot]))
 		return 0;
+	if (slot >= n)
+		log_info("only %d evdi outputs for phone slot %d; run install.sh again", n, slot);
+	for (int k = 0; k < n; k++) {
+		if (k == slot)
+			continue;
+		if (evdi_try(a, cards[k]))
+			return 0;
 	}
 	log_err("no free evdi device. Is the module loaded? "
 		"(modprobe evdi initial_device_count=1)");
@@ -492,10 +531,11 @@ static int display_connect(struct app *a)
 		audio_start(a, &h);
 		return stream_start(a);
 	}
-	if (h.xdpi > 0 && h.ydpi > 0) {
-		w_mm = h.width * 254 / (h.xdpi * 10);
-		h_mm = h.height * 254 / (h.ydpi * 10);
-	}
+	/* The physical size is deliberately left unknown: from a phone's real
+	 * ~400 dpi GNOME would default to 250% scale, which leaves too small a
+	 * desktop for every lower resolution ("Changes cannot be applied"). At
+	 * the default 100% all modes work, and 200% is one click away. */
+	(void)h.xdpi;
 	if (h.n_modes > 0) {
 		n = h.n_modes;
 		memcpy(modes, h.modes, sizeof(modes[0]) * n);

@@ -68,13 +68,15 @@ in GNOME Settings → Displays. Unplug the phone, or turn off its screen, and th
 - The phone's native resolution is the default. Lower and higher modes are offered too, from
   about 736×414 up to the largest its video decoder can play, both in the phone's aspect ratio
   and in 16:9. Pick one in Settings → Displays: lower is lighter on an old phone, and higher is
-  sharper but scaled down.
+  sharper but scaled down. The scale starts at 100 %; on a sharp phone screen pick 200 % for a
+  higher resolution, or keep 100 % with a lower one.
 - The phone appears in Settings → Sound as `<model> speaker`. Choose it to play the PC's
   audio on the phone. The choice is remembered for the next time it is plugged in.
 - Each phone gets its own monitor identity, so the desktop remembers its position, orientation and
   resolution separately.
 - Only phones enrolled by `install.sh` are switched to accessory mode. Other USB/Android devices
-  are never touched. Run `sudo ./install.sh SERIAL` to add a phone.
+  are never touched. To add a phone, plug it in with USB debugging on and run `sudo ./install.sh`
+  again, or `sudo ./install.sh SERIAL`. Until a phone is enrolled, plugging it in does nothing.
 - Logs: `journalctl --user -u 'evdi-aoa-display@*'`.
 - Manual run: `evdi-aoa-display --serial SERIAL [--bitrate 8000] [--fps 60] [--encoder x264|openh264] [--test-pattern] [-v]`.
 
