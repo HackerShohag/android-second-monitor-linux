@@ -50,7 +50,7 @@ final class Session implements Runnable {
     private final Surface surface;
     private final Listener listener;
     private final int width, height, xdpi, ydpi;
-    private final String name;
+    private final String name, description;
     private final int[] modes;
 
     private final Object codecLock = new Object();
@@ -71,7 +71,7 @@ final class Session implements Runnable {
     private int audioRate, audioChannels;
 
     Session(ParcelFileDescriptor pfd, Surface surface, Listener listener,
-            int width, int height, int xdpi, int ydpi, String name, int[] modes) {
+            int width, int height, int xdpi, int ydpi, String name, String description, int[] modes) {
         this.pfd = pfd;
         this.surface = surface;
         this.listener = listener;
@@ -80,6 +80,7 @@ final class Session implements Runnable {
         this.xdpi = xdpi;
         this.ydpi = ydpi;
         this.name = name;
+        this.description = description;
         this.modes = modes;
     }
 
@@ -457,7 +458,9 @@ final class Session implements Runnable {
         byte[] n = name.getBytes(Charset.forName("UTF-8"));
         int nl = Math.min(n.length, 32);
         int nm = Math.min(modes.length / 2, 255);
-        byte[] p = new byte[11 + nl + 2 + 4 * nm];
+        byte[] d = description.getBytes(Charset.forName("UTF-8"));
+        int dl = Math.min(d.length, 120);
+        byte[] p = new byte[11 + nl + 2 + 4 * nm + 1 + dl];
         putShort(p, 0, PROTO_VERSION);
         putShort(p, 2, width);
         putShort(p, 4, height);
@@ -472,6 +475,8 @@ final class Session implements Runnable {
             putShort(p, o, modes[2 * i]);
             putShort(p, o + 2, modes[2 * i + 1]);
         }
+        p[o++] = (byte) dl;
+        System.arraycopy(d, 0, p, o, dl);
         lastHello = SystemClock.uptimeMillis();
         send(MSG_HELLO, p, p.length);
     }

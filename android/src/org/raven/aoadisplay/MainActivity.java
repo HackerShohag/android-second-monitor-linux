@@ -222,7 +222,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Se
         getWindowManager().getDefaultDisplay().getRealMetrics(dm);
         int w = Math.max(dm.widthPixels, dm.heightPixels), h = Math.min(dm.widthPixels, dm.heightPixels);
         session = new Session(pfd, surface, this, w, h,
-                Math.round(dm.xdpi), Math.round(dm.ydpi), deviceName(), DisplayModes.forPanel(w, h));
+                Math.round(dm.xdpi), Math.round(dm.ydpi), deviceName(), description(), DisplayModes.forPanel(w, h));
         session.start();
     }
 
@@ -232,6 +232,28 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Se
         String n = Build.DEVICE;
         if (n == null || n.isEmpty()) n = Build.MODEL;
         return n.length() > 13 ? n.substring(0, 13) : n; // EDID name limit
+    }
+
+    /** Readable name for the PC's sound settings, e.g. "Xiaomi Redmi 9 (lancelot)":
+     *  the phone's "Device name" setting, else manufacturer and model. */
+    private String description() {
+        String friendly = null;
+        if (Build.VERSION.SDK_INT >= 25) {
+            try {
+                friendly = android.provider.Settings.Global.getString(getContentResolver(),
+                        android.provider.Settings.Global.DEVICE_NAME);
+            } catch (RuntimeException ignored) {}
+        }
+        String make = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.trim();
+        if (!make.isEmpty()) make = Character.toUpperCase(make.charAt(0)) + make.substring(1);
+        String model = Build.MODEL == null ? "" : Build.MODEL.trim();
+        if (friendly == null || friendly.trim().isEmpty() || friendly.trim().equalsIgnoreCase(model)) {
+            friendly = model.toLowerCase().startsWith(make.toLowerCase()) ? model : make + " " + model;
+        }
+        friendly = friendly.trim();
+        String code = deviceName();
+        if (!friendly.toLowerCase().contains(code.toLowerCase())) friendly += " (" + code + ")";
+        return friendly;
     }
 
     private void stopSession(boolean sayBye) {

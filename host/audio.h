@@ -13,7 +13,7 @@
 
 typedef struct audio_sink audio_sink;
 
-/* Create a PipeWire sink ("<name> speaker") that shows up in the desktop's
+/* Create a PipeWire sink ("Speaker - <name>") that shows up in the desktop's
  * sound settings. Returns NULL if PipeWire is not available. */
 audio_sink *audio_sink_new(const char *name, const char *serial);
 void audio_sink_free(audio_sink *s);

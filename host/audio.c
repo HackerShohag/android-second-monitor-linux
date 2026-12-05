@@ -90,7 +90,7 @@ audio_sink *audio_sink_new(const char *name, const char *serial)
 	uint8_t pod_buf[1024];
 	struct spa_pod_builder bld = SPA_POD_BUILDER_INIT(pod_buf, sizeof(pod_buf));
 	const struct spa_pod *params[1];
-	char node_name[128], desc[128];
+	char node_name[128], desc[160];
 	audio_sink *s;
 
 	if (!pw_inited) {
@@ -106,7 +106,8 @@ audio_sink *audio_sink_new(const char *name, const char *serial)
 		goto fail;
 
 	snprintf(node_name, sizeof(node_name), "evdi_aoa_display.%s", serial);
-	snprintf(desc, sizeof(desc), "%s speaker", name && *name ? name : "Phone");
+	/* same style as the hardware outputs: "Speakers - Ryzen HD Audio Controller" */
+	snprintf(desc, sizeof(desc), "Speaker - %s", name && *name ? name : "Android phone");
 	s->stream = pw_stream_new_simple(
 		pw_thread_loop_get_loop(s->loop), desc,
 		pw_properties_new(PW_KEY_MEDIA_TYPE, "Audio",

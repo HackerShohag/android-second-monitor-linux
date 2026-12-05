@@ -22,6 +22,8 @@
 #include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
+#include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
@@ -44,6 +46,7 @@ static volatile sig_atomic_t g_quit;
 struct hello {
 	int version, width, height, xdpi, ydpi;
 	char name[64];
+	char desc[128]; /* readable phone name, may be empty */
 	int flags, n_modes;
 	struct edid_mode modes[EDID_MAX_MODES];
 };
@@ -168,6 +171,14 @@ static void handle_message(struct app *a, uint8_t type, const uint8_t *p, uint32
 					dup |= h.modes[k].w == w && h.modes[k].h == ht;
 				if (!dup && h.n_modes < EDID_MAX_MODES)
 					h.modes[h.n_modes++] = (struct edid_mode){ w, ht };
+			}
+			if (q < end) {
+				size_t dl = q[0];
+				if (dl > (size_t)(end - q - 1))
+					dl = end - q - 1;
+				if (dl >= sizeof(h.desc))
+					dl = sizeof(h.desc) - 1;
+				memcpy(h.desc, q + 1, dl);
 			}
 		}
 		pthread_mutex_lock(&a->hello_lock);
@@ -490,7 +501,7 @@ static void audio_start(struct app *a, const struct hello *h)
 {
 	if (a->sink || !(h->flags & HELLO_AUDIO))
 		return;
-	a->sink = audio_sink_new(h->name, a->serial_found);
+	a->sink = audio_sink_new(h->desc[0] ? h->desc : h->name, a->serial_found);
 	if (!a->sink)
 		return;
 	a->audio_stop = false;
@@ -507,6 +518,25 @@ static void audio_stop(struct app *a)
 	audio_sink_free(a->sink);
 	a->sink = NULL;
 	log_info("speaker removed");
+}
+
+/* Monitor name for the EDID (max 13 chars): screen size and codename, e.g.
+ * 6.5" lancelot. GNOME shows it as "EVD 6.5" lancelot". */
+static void monitor_name(char *out, size_t len, const struct hello *h)
+{
+	double in = 0;
+
+	if (h->xdpi > 0 && h->ydpi > 0) {
+		double wi = (double)h->width / h->xdpi, hi = (double)h->height / h->ydpi;
+		in = sqrt(wi * wi + hi * hi);
+	}
+	if (in < 2 || in > 30) { /* unknown or implausible dpi */
+		snprintf(out, len, "%s", h->name);
+		return;
+	}
+	if (fabs(in - round(in)) < 0.05 ||
+	    snprintf(out, len, "%.1f\" %.40s", in, h->name) > 13)
+		snprintf(out, len, "%d\" %.40s", (int)lround(in), h->name);
 }
 
 static int display_connect(struct app *a)
@@ -550,11 +580,13 @@ static int display_connect(struct app *a)
 	for (int i = 0; i < n; i++)
 		if ((long)modes[i].w * modes[i].h > max_area)
 			max_area = (long)modes[i].w * modes[i].h;
-	len = edid_build(edid, h.name, a->serial_found, w_mm, h_mm, modes, n);
+	char name[64];
+	monitor_name(name, sizeof(name), &h);
+	len = edid_build(edid, name, a->serial_found, w_mm, h_mm, modes, n);
 	evdi_connect2(a->evdi, edid, (unsigned)len, (uint32_t)max_area,
 		      (uint32_t)(max_area * 60));
 	a->evdi_connected = true;
-	log_info("monitor \"EVD %s\" connected (%d modes, preferred %dx%d)", h.name, n,
+	log_info("monitor \"EVD %.13s\" connected (%d modes, preferred %dx%d)", name, n,
 		 modes[0].w, modes[0].h);
 	audio_start(a, &h);
 	return 0;

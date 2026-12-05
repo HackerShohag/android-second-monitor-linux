@@ -34,7 +34,9 @@ enum {
 	MSG_HELLO    = 0x81, /* u16 version, u16 width, u16 height, u16 xdpi, u16 ydpi,
 	                        u8 name_len, name[name_len]: app is ready to display.
 	                        v2 appends: u8 flags (HELLO_AUDIO), u8 mode_count,
-	                        mode_count x (u16 width, u16 height), preferred first */
+	                        mode_count x (u16 width, u16 height), preferred first,
+	                        then optionally u8 desc_len, desc[desc_len]: a
+	                        readable phone name ("Samsung SM-G532G/DS (grandpplte)") */
 	MSG_KEYFRAME = 0x82, /* decoder needs an IDR frame                             */
 	MSG_BYE      = 0x83, /* app is going away (paused / closed)                    */
 };

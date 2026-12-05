@@ -22,7 +22,7 @@ host: $(BIN)
 $(BIN): $(SRCS) host/*.h
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(EVDI_CFLAGS) $(shell pkg-config --cflags $(PKGS)) \
-		-o $@ $(SRCS) $(EVDI_LIBS) $(shell pkg-config --libs $(PKGS)) -lpthread
+		-o $@ $(SRCS) $(EVDI_LIBS) $(shell pkg-config --libs $(PKGS)) -lpthread -lm
 
 ANDROID_SRC = $(shell find android -type f -not -path 'android/build/*')
 
