@@ -28,7 +28,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define VERSION "1.1.0"
+#define VERSION "1.2.0"
 #define PHONES_FILE "/etc/evdi-aoa-display/phones"
 
 #define PING_INTERVAL_MS   500
@@ -531,10 +531,15 @@ static int display_connect(struct app *a)
 		audio_start(a, &h);
 		return stream_start(a);
 	}
-	/* The physical size is deliberately left unknown: from a phone's real
-	 * ~400 dpi GNOME would default to 250% scale, which leaves too small a
-	 * desktop for every lower resolution ("Changes cannot be applied"). At
-	 * the default 100% all modes work, and 200% is one click away. */
+	/* Report 16 x 9 cm, the EDID placeholder for "size unknown, aspect
+	 * 16:9" that mutter recognises. Two effects:
+	 *  - from a phone's real ~400 dpi GNOME would default to 250% scale,
+	 *    too much for every lower resolution ("Changes cannot be applied");
+	 *    at the default 100% all modes work, and 200% is one click away;
+	 *  - the monitor is then named "<vendor> <product>" (EVD lancelot)
+	 *    instead of "<vendor> <size>", so several phones are told apart. */
+	w_mm = 160;
+	h_mm = 90;
 	(void)h.xdpi;
 	if (h.n_modes > 0) {
 		n = h.n_modes;
@@ -549,8 +554,8 @@ static int display_connect(struct app *a)
 	evdi_connect2(a->evdi, edid, (unsigned)len, (uint32_t)max_area,
 		      (uint32_t)(max_area * 60));
 	a->evdi_connected = true;
-	log_info("monitor \"%s\" connected (%dx%d mm, %d modes, preferred %dx%d)", h.name,
-		 w_mm, h_mm, n, modes[0].w, modes[0].h);
+	log_info("monitor \"EVD %s\" connected (%d modes, preferred %dx%d)", h.name, n,
+		 modes[0].w, modes[0].h);
 	audio_start(a, &h);
 	return 0;
 }

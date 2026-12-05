@@ -13,10 +13,22 @@ GNOME/mutter ─► evdi output ─► evdi-aoa-display (x264) ─► USB AOA �
 PipeWire ─► "<phone> speaker" sink ─┘                                 └─► AudioTrack
 ```
 
-Tested with an Arch Linux host (GNOME 51 Wayland, mutter 51) and a Samsung Galaxy J2 Prime
-(LineageOS 14.1 / Android 7.1) and a OnePlus 6 (Android 15), both at once. Any Android 5.0+ phone
-with USB accessory mode should work.
-Any desktop that handles monitor hot-plug (GNOME, KDE Plasma, ...) and any PipeWire system should work.
+![GNOME desktop extended onto a Galaxy J2 Prime](screenshots/j2-prime-desktop.png)
+
+*The GNOME desktop extended onto a Galaxy J2 Prime: what the phone shows, decoded from the stream.*
+
+## Tested devices
+
+Host: Arch Linux, GNOME 51 (Wayland), AMD + NVIDIA laptop, PipeWire 1.6. Several phones work at once.
+
+| Phone | Android | Shown on the PC as | Decoder | Native mode |
+|---|---|---|---|---|
+| Samsung Galaxy J2 Prime (SM-G532G/DS) | 7.1 (LineageOS 14.1) | EVD grandpplte | software | 960×540 |
+| OnePlus 6 (A6003) | 15 | EVD OnePlus6 | Qualcomm (hardware) | 2280×1080 |
+| Xiaomi Redmi 9 | 16 | EVD lancelot | MediaTek (hardware) | 2340×1080 |
+
+Any Android 5.0+ phone with USB accessory mode should work, as should any desktop that handles
+monitor hot-plug (GNOME, KDE Plasma, ...) and any PipeWire system.
 
 ## Host requirements
 
@@ -70,8 +82,9 @@ in GNOME Settings → Displays. Unplug the phone, or turn off its screen, and th
   and in 16:9. Pick one in Settings → Displays: lower is lighter on an old phone, and higher is
   sharper but scaled down. The scale starts at 100 %; on a sharp phone screen pick 200 % for a
   higher resolution, or keep 100 % with a lower one.
-- The phone appears in Settings → Sound as `<model> speaker`. Choose it to play the PC's
-  audio on the phone. The choice is remembered for the next time it is plugged in.
+- Each phone is named by its codename: monitor *EVD lancelot* in Settings → Displays and
+  *lancelot speaker* in Settings → Sound. Choose the speaker to play the PC's audio on the phone.
+  The choice is remembered for the next time it is plugged in.
 - Each phone gets its own monitor identity, so the desktop remembers its position, orientation and
   resolution separately.
 - Only phones enrolled by `install.sh` are switched to accessory mode. Other USB/Android devices

@@ -222,8 +222,16 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Se
         getWindowManager().getDefaultDisplay().getRealMetrics(dm);
         int w = Math.max(dm.widthPixels, dm.heightPixels), h = Math.min(dm.widthPixels, dm.heightPixels);
         session = new Session(pfd, surface, this, w, h,
-                Math.round(dm.xdpi), Math.round(dm.ydpi), Build.MODEL, DisplayModes.forPanel(w, h));
+                Math.round(dm.xdpi), Math.round(dm.ydpi), deviceName(), DisplayModes.forPanel(w, h));
         session.start();
+    }
+
+    /** The codename (lancelot, OnePlus6, ...): short, unique per model, shown
+     *  on the PC as monitor "EVD lancelot" and sound output "lancelot speaker". */
+    private static String deviceName() {
+        String n = Build.DEVICE;
+        if (n == null || n.isEmpty()) n = Build.MODEL;
+        return n.length() > 13 ? n.substring(0, 13) : n; // EDID name limit
     }
 
     private void stopSession(boolean sayBye) {
