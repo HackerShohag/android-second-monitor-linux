@@ -1,4 +1,4 @@
-# USBDisplayAOA (Android Second Monitor)
+# USBDisplayAOA
 
 Use an Android phone as a real external monitor for a Linux PC, over the USB cable.
 
@@ -17,6 +17,7 @@ PipeWire ─► "<phone> speaker" sink ─┘                                 �
 
 *The GNOME desktop extended onto a Galaxy J2 Prime: what the phone shows, decoded from the stream.*
 
+![GNOME desktop extended onto a Galaxy J2 Prime via USB](screenshots/j2-prime-with-monitor.jpg)
 ## Tested devices
 
 Host: Arch Linux, GNOME 51 (Wayland), AMD + NVIDIA laptop, PipeWire 1.6. Several phones work at once.
