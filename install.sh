@@ -80,8 +80,22 @@ sed "s/initial_device_count=1/initial_device_count=${#serials[@]}/" \
 
 udevadm control --reload-rules
 lsmod | grep -q '^evdi ' || modprobe evdi
+# one evdi output per phone; the module option only applies at load time
+if [ -w /sys/devices/evdi/add ]; then
+    have=$(cat /sys/devices/evdi/count 2>/dev/null || echo 0)
+    if [ "$have" -lt "${#serials[@]}" ]; then
+        echo $(( ${#serials[@]} - have )) > /sys/devices/evdi/add
+    fi
+fi
 for u in $(loginctl list-users --no-legend 2>/dev/null | awk '{print $2}'); do
     systemctl --user -M "$u@" daemon-reload 2>/dev/null || true
+done
+# start enrolled phones that are already plugged in
+for d in /sys/bus/usb/devices/*; do
+    [ -f "$d/serial" ] || continue
+    for s in "${serials[@]}"; do
+        [ "$(cat "$d/serial")" = "$s" ] && udevadm trigger --action=add "$d"
+    done
 done
 
 echo "installed $BIN"

@@ -14,7 +14,8 @@ PipeWire ─► "<phone> speaker" sink ─┘                                 �
 ```
 
 Tested with an Arch Linux host (GNOME 51 Wayland, mutter 51) and a Samsung Galaxy J2 Prime
-(LineageOS 14.1 / Android 7.1). Any Android 5.0+ phone with USB accessory mode should work.
+(LineageOS 14.1 / Android 7.1) and a OnePlus 6 (Android 15), both at once. Any Android 5.0+ phone
+with USB accessory mode should work.
 Any desktop that handles monitor hot-plug (GNOME, KDE Plasma, ...) and any PipeWire system should work.
 
 ## Host requirements

@@ -80,6 +80,11 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Se
                 | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
                 | WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
                 | WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        if (Build.VERSION.SDK_INT >= 27) {
+            // the window flags above are ignored for these on newer Android
+            setShowWhenLocked(true);
+            setTurnScreenOn(true);
+        }
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
@@ -96,7 +101,12 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Se
 
         IntentFilter f = new IntentFilter(UsbManager.ACTION_USB_ACCESSORY_DETACHED);
         f.addAction(ACTION_PERMISSION);
-        registerReceiver(receiver, f);
+        if (Build.VERSION.SDK_INT >= 33) {
+            // our own permission PendingIntent and system broadcasts still arrive
+            registerReceiver(receiver, f, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(receiver, f);
+        }
     }
 
     @Override
@@ -186,8 +196,10 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Se
         if (!usb.hasPermission(acc)) {
             if (!permissionAsked) {
                 permissionAsked = true;
-                usb.requestPermission(acc, PendingIntent.getBroadcast(
-                        this, 0, new Intent(ACTION_PERMISSION), 0));
+                // mutable (the system adds the result extras), so it must be explicit
+                Intent i = new Intent(ACTION_PERMISSION).setPackage(getPackageName());
+                int flags = Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0;
+                usb.requestPermission(acc, PendingIntent.getBroadcast(this, 0, i, flags));
             }
             return;
         }
