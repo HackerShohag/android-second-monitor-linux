@@ -5,46 +5,30 @@
 
 #include <string.h>
 
-struct timing {
-	int clock_khz;
-	int hactive, hfront, hsync, hback;
-	int vactive, vfront, vsync, vback;
-};
-
-/* 960x540: htotal 1200 x vtotal 550 x 60 Hz = 39.6 MHz exactly. */
-static const struct timing T_960x540  = { 39600,  960, 48, 32, 160,  540, 3, 5, 2 };
-/* CEA-861 1280x720@60 */
-static const struct timing T_1280x720 = { 74250, 1280, 110, 40, 220, 720, 5, 5, 20 };
-
-/* Smaller and in-between 16:9 modes, all exactly 60 Hz; they go in the
- * CTA-861 extension block. */
-static const struct timing T_extra[] = {
-	{ 18000,  640, 16, 64,  80, 360, 3, 5,  7 }, /*  800 x 375 */
-	{ 28500,  800, 24, 80,  96, 450, 3, 5, 17 }, /* 1000 x 475 */
-	{ 30720,  854, 32, 48,  90, 480, 3, 5, 12 }, /* 1024 x 500 */
-	{ 46080, 1024, 40, 104, 112, 576, 3, 5, 16 }, /* 1280 x 600 */
-	{ 72000, 1366, 14, 56,  64, 768, 3, 5, 24 }, /* 1500 x 800 */
-};
-
-static void put_dtd(uint8_t *d, const struct timing *t, int w_mm, int h_mm)
+/* Reduced-blanking style timing at exactly 60.000 Hz. evdi ignores blanking,
+ * but the refresh rate must be exact and stable: GNOME stores it in
+ * monitors.xml and drops the saved layout (position, orientation, scale) if
+ * it no longer matches. htotal % 20 == 0 and vtotal % 25 == 0 make
+ * htotal * vtotal * 60 a whole number of 10 kHz pixel-clock units. */
+static void put_dtd(uint8_t *d, int w, int h, int w_mm, int h_mm)
 {
-	int hblank = t->hfront + t->hsync + t->hback;
-	int vblank = t->vfront + t->vsync + t->vback;
-	int clk = t->clock_khz / 10;
+	const int hfront = 48, hsync = 32, vfront = 3, vsync = 5;
+	int hblank = (w + 160 + 19) / 20 * 20 - w;
+	int vblank = (h + 23 + 24) / 25 * 25 - h;
+	int clk = (int)((long long)(w + hblank) * (h + vblank) * 60 / 10000);
 
 	d[0] = clk & 0xff;
 	d[1] = clk >> 8;
-	d[2] = t->hactive & 0xff;
+	d[2] = w & 0xff;
 	d[3] = hblank & 0xff;
-	d[4] = (t->hactive >> 8) << 4 | (hblank >> 8);
-	d[5] = t->vactive & 0xff;
+	d[4] = (w >> 8) << 4 | (hblank >> 8);
+	d[5] = h & 0xff;
 	d[6] = vblank & 0xff;
-	d[7] = (t->vactive >> 8) << 4 | (vblank >> 8);
-	d[8] = t->hfront & 0xff;
-	d[9] = t->hsync & 0xff;
-	d[10] = (t->vfront & 0xf) << 4 | (t->vsync & 0xf);
-	d[11] = (t->hfront >> 8) << 6 | (t->hsync >> 8) << 4 |
-		(t->vfront >> 4) << 2 | (t->vsync >> 4);
+	d[7] = (h >> 8) << 4 | (vblank >> 8);
+	d[8] = hfront;
+	d[9] = hsync;
+	d[10] = (vfront & 0xf) << 4 | (vsync & 0xf);
+	d[11] = 0;
 	d[12] = w_mm & 0xff;
 	d[13] = h_mm & 0xff;
 	d[14] = (w_mm >> 8) << 4 | (h_mm >> 8);
@@ -74,24 +58,35 @@ static uint32_t fnv1a(const char *s)
 	return h;
 }
 
-void edid_build(uint8_t e[EDID_LEN], const char *name, const char *serial,
-		int w_mm, int h_mm)
+static void checksum(uint8_t *b)
+{
+	unsigned sum = 0;
+
+	for (int i = 0; i < 127; i++)
+		sum += b[i];
+	b[127] = (uint8_t)(256 - (sum & 0xff));
+}
+
+size_t edid_build(uint8_t e[EDID_MAX_LEN], const char *name, const char *serial,
+		  int w_mm, int h_mm, const struct edid_mode *modes, int n)
 {
 	static const uint8_t header[8] = { 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0 };
 	/* sRGB primaries */
 	static const uint8_t chroma[10] = { 0xee, 0x91, 0xa3, 0x54, 0x4c, 0x99, 0x26, 0x0f, 0x50, 0x54 };
 	uint32_t sn = fnv1a(serial);
 	uint16_t mfg = ('E' - '@') << 10 | ('V' - '@') << 5 | ('D' - '@'); /* "EVD", unassigned PNP id */
-	char sn_text[14];
-	unsigned sum = 0;
-	int i;
+	char sn_text[9];
+	int i, ext, m;
 
-	memset(e, 0, EDID_LEN);
+	if (n > EDID_MAX_MODES)
+		n = EDID_MAX_MODES;
+	ext = n > 2 ? (n - 2 + 5) / 6 : 0;
+
+	memset(e, 0, EDID_MAX_LEN);
 	memcpy(e, header, 8);
 	e[8] = mfg >> 8;
 	e[9] = mfg & 0xff;
 	e[10] = 0x01; /* product code */
-	e[11] = 0x00;
 	e[12] = sn;
 	e[13] = sn >> 8;
 	e[14] = sn >> 16;
@@ -106,43 +101,55 @@ void edid_build(uint8_t e[EDID_LEN], const char *name, const char *serial,
 	e[23] = 120;  /* gamma 2.2 */
 	e[24] = 0x02 | 0x04; /* preferred timing is native, sRGB default colour space */
 	memcpy(e + 25, chroma, 10);
-	/* established timings 35..37 stay 0 */
+	e[35] = 0x20; /* 640x480@60, mandatory for CTA-861 sinks */
+	for (i = 38; i < 54; i++)
+		e[i] = 0x01; /* no standard timings */
 
-	/* standard timings 38..53 (DMT, 16:9, 60 Hz): 1600x900, 1920x1080 */
-	for (i = 38; i < 54; i += 2) {
-		e[i] = 0x01;
-		e[i + 1] = 0x01;
+	/* block 0: two detailed timings, product name, serial string */
+	for (m = 0; m < 2; m++) {
+		if (m < n)
+			put_dtd(e + 54 + 18 * m, modes[m].w, modes[m].h, w_mm, h_mm);
+		else
+			e[54 + 18 * m + 3] = 0x10; /* dummy descriptor */
 	}
-	e[38] = 1600 / 8 - 31; e[39] = 0xc0;
-	e[40] = 1920 / 8 - 31; e[41] = 0xc0;
-
-	put_dtd(e + 54, &T_960x540, w_mm, h_mm);
-	put_dtd(e + 72, &T_1280x720, w_mm, h_mm);
 	put_text(e + 90, 0xfc, name && *name ? name : "USB Display");
 	for (i = 0; i < 8; i++)
 		sn_text[i] = "0123456789ABCDEF"[(sn >> (28 - 4 * i)) & 0xf];
 	sn_text[8] = 0;
 	put_text(e + 108, 0xff, sn_text);
+	e[126] = (uint8_t)ext;
+	checksum(e);
 
-	e[126] = 1; /* one CTA-861 extension */
-	for (i = 0; i < 127; i++)
-		sum += e[i];
-	e[127] = (uint8_t)(256 - (sum & 0xff));
+	/* CTA-861 extensions with the remaining detailed timings, 6 per block;
+	 * the first also carries a Video Capability Data Block */
+	for (i = 0; i < ext; i++) {
+		uint8_t *x = e + 128 * (i + 1);
+		int off = 4;
 
-	/* CTA-861 extension: one Video Capability Data Block (RGB range
-	 * selectable), then the extra detailed timings */
-	uint8_t *x = e + 128;
-	x[0] = 0x02;
-	x[1] = 0x03;
-	x[2] = 4 + 3;
-	x[3] = 0;
-	x[4] = 7 << 5 | 2; /* extended tag block, 2 bytes */
-	x[5] = 0x00;       /* VCDB */
-	x[6] = 0x40;       /* QS: RGB quantization range selectable */
-	for (i = 0; i < (int)(sizeof(T_extra) / sizeof(T_extra[0])); i++)
-		put_dtd(x + 7 + 18 * i, &T_extra[i], w_mm, h_mm);
-	sum = 0;
-	for (i = 0; i < 127; i++)
-		sum += x[i];
-	x[127] = (uint8_t)(256 - (sum & 0xff));
+		x[0] = 0x02;
+		x[1] = 0x03;
+		if (i == 0) {
+			x[4] = 7 << 5 | 2; /* extended tag block, 2 bytes */
+			x[5] = 0x00;       /* VCDB */
+			x[6] = 0x40;       /* RGB quantization range selectable */
+			off = 7;
+		}
+		x[2] = (uint8_t)off;
+		for (int k = 0; k < 6 && m < n; k++, m++)
+			put_dtd(x + off + 18 * k, modes[m].w, modes[m].h, w_mm, h_mm);
+		checksum(x);
+	}
+	return 128 * (size_t)(ext + 1);
+}
+
+int edid_default_modes(struct edid_mode out[EDID_MAX_MODES])
+{
+	static const struct edid_mode def[] = {
+		{ 960, 540 }, { 1920, 1080 }, { 1600, 900 }, { 1366, 768 }, { 1280, 720 },
+		{ 1024, 576 }, { 854, 480 }, { 800, 450 }, { 768, 432 }, { 736, 414 }, { 640, 360 },
+	};
+	int n = (int)(sizeof(def) / sizeof(def[0]));
+
+	memcpy(out, def, sizeof(def));
+	return n;
 }

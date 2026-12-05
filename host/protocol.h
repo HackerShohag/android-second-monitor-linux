@@ -17,7 +17,7 @@
 #include <stdint.h>
 
 #define PROTO_MAGIC    0x45414F31u /* "EAO1" */
-#define PROTO_VERSION  1
+#define PROTO_VERSION  2
 #define PROTO_HDR_LEN  12
 #define PROTO_MAX_CTRL 1024        /* largest control payload accepted */
 
@@ -27,15 +27,20 @@ enum {
 	MSG_VIDEO    = 0x02, /* one H.264 Annex-B access unit; flags & FLAG_KEYFRAME  */
 	MSG_PING     = 0x03, /* keep-alive, no payload                                 */
 	MSG_GOODBYE  = 0x04, /* host is shutting down, phone app should close          */
+	MSG_AUDIO_CONFIG = 0x05, /* u32 rate, u8 channels, u8 format (1 = s16le)        */
+	MSG_AUDIO    = 0x06, /* interleaved PCM in the configured format                */
 
 	/* phone -> host */
 	MSG_HELLO    = 0x81, /* u16 version, u16 width, u16 height, u16 xdpi, u16 ydpi,
-	                        u8 name_len, name[name_len]: app is ready to display */
+	                        u8 name_len, name[name_len]: app is ready to display.
+	                        v2 appends: u8 flags (HELLO_AUDIO), u8 mode_count,
+	                        mode_count x (u16 width, u16 height), preferred first */
 	MSG_KEYFRAME = 0x82, /* decoder needs an IDR frame                             */
 	MSG_BYE      = 0x83, /* app is going away (paused / closed)                    */
 };
 
 #define FLAG_KEYFRAME 0x01
+#define HELLO_AUDIO   0x01 /* phone can play MSG_AUDIO */
 
 static inline void proto_put_u16(uint8_t *p, uint16_t v) { p[0] = v >> 8; p[1] = v; }
 static inline void proto_put_u32(uint8_t *p, uint32_t v)

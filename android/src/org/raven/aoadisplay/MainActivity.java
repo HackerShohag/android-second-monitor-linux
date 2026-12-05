@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  * Copyright (C) 2026 Md. Abdullah Al Mamun <HackerShohag@outlook.com>
  */
-package com.shohag.aoadisplay;
+package org.raven.aoadisplay;
 
 import android.app.Activity;
 import android.app.PendingIntent;
@@ -37,7 +37,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Se
     static final String TAG = "AOADisplay";
     static final String MANUFACTURER = "Shohag";
     static final String MODEL = "ArchUSBDisplay";
-    private static final String ACTION_PERMISSION = "com.shohag.aoadisplay.USB_PERMISSION";
+    private static final String ACTION_PERMISSION = "org.raven.aoadisplay.USB_PERMISSION";
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private UsbManager usb;
@@ -208,9 +208,9 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Se
 
         DisplayMetrics dm = new DisplayMetrics();
         getWindowManager().getDefaultDisplay().getRealMetrics(dm);
-        session = new Session(pfd, surface, this,
-                Math.max(dm.widthPixels, dm.heightPixels), Math.min(dm.widthPixels, dm.heightPixels),
-                Math.round(dm.xdpi), Math.round(dm.ydpi), Build.MODEL);
+        int w = Math.max(dm.widthPixels, dm.heightPixels), h = Math.min(dm.widthPixels, dm.heightPixels);
+        session = new Session(pfd, surface, this, w, h,
+                Math.round(dm.xdpi), Math.round(dm.ydpi), Build.MODEL, DisplayModes.forPanel(w, h));
         session.start();
     }
 

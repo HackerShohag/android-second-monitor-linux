@@ -2,8 +2,12 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  * Copyright (C) 2026 Md. Abdullah Al Mamun <HackerShohag@outlook.com>
  */
-package com.shohag.aoadisplay;
+package org.raven.aoadisplay;
 
+import android.media.AudioAttributes;
+import android.media.AudioFormat;
+import android.media.AudioManager;
+import android.media.AudioTrack;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
 import android.media.MediaCodecList;
@@ -20,6 +24,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.Charset;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 /** One accessory connection: protocol I/O plus the H.264 decoder. See host/protocol.h. */
 final class Session implements Runnable {
@@ -33,8 +39,11 @@ final class Session implements Runnable {
     private static final int MAGIC = 0x45414F31;
     private static final int HDR = 12;
     private static final int MSG_CONFIG = 0x01, MSG_VIDEO = 0x02, MSG_PING = 0x03, MSG_GOODBYE = 0x04;
+    private static final int MSG_AUDIO_CONFIG = 0x05, MSG_AUDIO = 0x06;
     private static final int MSG_HELLO = 0x81, MSG_KEYFRAME = 0x82, MSG_BYE = 0x83;
     private static final int FLAG_KEYFRAME = 0x01;
+    private static final int PROTO_VERSION = 2;
+    private static final int HELLO_AUDIO = 0x01;
     private static final int MAX_PAYLOAD = 16 << 20;
 
     private final ParcelFileDescriptor pfd;
@@ -42,6 +51,7 @@ final class Session implements Runnable {
     private final Listener listener;
     private final int width, height, xdpi, ydpi;
     private final String name;
+    private final int[] modes;
 
     private final Object codecLock = new Object();
     private final Object writeLock = new Object();
@@ -55,8 +65,13 @@ final class Session implements Runnable {
     private long pts;
     private long lastKeyRequest, lastHello;
 
+    // audio: the reader thread queues PCM, the player thread feeds AudioTrack
+    private final ArrayBlockingQueue<byte[]> audioQueue = new ArrayBlockingQueue<>(16); // ~320 ms
+    private Thread player;
+    private int audioRate, audioChannels;
+
     Session(ParcelFileDescriptor pfd, Surface surface, Listener listener,
-            int width, int height, int xdpi, int ydpi, String name) {
+            int width, int height, int xdpi, int ydpi, String name, int[] modes) {
         this.pfd = pfd;
         this.surface = surface;
         this.listener = listener;
@@ -65,6 +80,7 @@ final class Session implements Runnable {
         this.xdpi = xdpi;
         this.ydpi = ydpi;
         this.name = name;
+        this.modes = modes;
     }
 
     void start() {
@@ -85,6 +101,7 @@ final class Session implements Runnable {
             try { t.join(300); } catch (InterruptedException ignored) {}
         }
         releaseCodec();
+        stopAudio();
         closeQuietly();
     }
 
@@ -124,6 +141,19 @@ final class Session implements Runnable {
                             sendHello();
                         }
                         break;
+                    case MSG_AUDIO_CONFIG:
+                        if (len >= 6) startAudio(getInt(buf, 0), buf[4] & 0xff, buf[5] & 0xff);
+                        break;
+                    case MSG_AUDIO:
+                        if (player != null && len > 0) {
+                            byte[] pcm = new byte[len];
+                            System.arraycopy(buf, 0, pcm, 0, len);
+                            if (!audioQueue.offer(pcm)) {       // player behind: drop the oldest
+                                audioQueue.poll();
+                                audioQueue.offer(pcm);
+                            }
+                        }
+                        break;
                     case MSG_GOODBYE:
                         goodbye = true;
                         running = false;
@@ -137,6 +167,7 @@ final class Session implements Runnable {
         } finally {
             running = false;
             releaseCodec();
+            stopAudio();
             closeQuietly();
             listener.onEnded(this, goodbye);
         }
@@ -210,6 +241,7 @@ final class Session implements Runnable {
                 fmt.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, Math.max(streamW * streamH * 3 / 2, 1 << 20));
                 fmt.setInteger("priority", 0);          // realtime
                 fmt.setInteger("vdec-lowlatency", 1);   // MediaTek: no reorder delay
+                fmt.setInteger("low-latency", 1);       // Android 11+
                 c = MediaCodec.createByCodecName(n);
                 c.configure(fmt, surface, null, 0);
                 c.start();
@@ -278,12 +310,94 @@ final class Session implements Runnable {
             boolean avc = false;
             for (String t : info.getSupportedTypes()) avc |= t.equalsIgnoreCase("video/avc");
             if (avc) Log.i(TAG, "available AVC decoder: " + name);
-            if (name.startsWith("OMX.google.") || name.contains(".sw.") || name.startsWith("c2.android.")) continue;
+            if (isSoftware(name)) continue;
             for (String t : info.getSupportedTypes()) {
                 if (t.equalsIgnoreCase("video/avc")) return name;
             }
         }
         return null;
+    }
+
+    static boolean isSoftware(String name) {
+        return name.startsWith("OMX.google.") || name.startsWith("c2.android.") || name.contains(".sw.")
+                || name.endsWith(".sw");
+    }
+
+    // -------------------------------------------------------------------- audio
+
+    private void startAudio(int rate, int channels, int format) {
+        if (format != 1 || channels < 1 || channels > 2 || rate < 8000 || rate > 192000) return;
+        if (player != null && rate == audioRate && channels == audioChannels) return;
+        stopAudio();
+        audioRate = rate;
+        audioChannels = channels;
+        int chMask = channels == 2 ? AudioFormat.CHANNEL_OUT_STEREO : AudioFormat.CHANNEL_OUT_MONO;
+        int min = AudioTrack.getMinBufferSize(rate, chMask, AudioFormat.ENCODING_PCM_16BIT);
+        int frame = 2 * channels;
+        int size = Math.max(min, rate * frame / 10); // >= 100 ms absorbs USB jitter
+        final AudioTrack track;
+        try {
+            track = new AudioTrack(
+                    new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build(),
+                    new AudioFormat.Builder()
+                            .setSampleRate(rate)
+                            .setChannelMask(chMask)
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .build(),
+                    size, AudioTrack.MODE_STREAM, AudioManager.AUDIO_SESSION_ID_GENERATE);
+        } catch (IllegalArgumentException e) {
+            Log.w(TAG, "audio output unavailable", e);
+            return;
+        }
+        if (track.getState() != AudioTrack.STATE_INITIALIZED) {
+            track.release();
+            return;
+        }
+        audioQueue.clear();
+        player = new Thread(new Runnable() {
+            @Override
+            public void run() { play(track); }
+        }, "aoa-audio");
+        player.start();
+        Log.i(TAG, "audio " + rate + " Hz, " + channels + " ch");
+    }
+
+    private void play(AudioTrack track) {
+        boolean playing = false;
+        try {
+            while (running && player == Thread.currentThread()) {
+                byte[] pcm = audioQueue.poll(200, TimeUnit.MILLISECONDS);
+                if (pcm == null) {
+                    if (playing) {      // the PC stopped sending: let the buffer drain
+                        track.pause();
+                        track.flush();
+                        playing = false;
+                    }
+                    continue;
+                }
+                track.write(pcm, 0, pcm.length);
+                if (!playing) {
+                    track.play();
+                    playing = true;
+                }
+            }
+        } catch (InterruptedException ignored) {
+        } finally {
+            try { track.stop(); } catch (IllegalStateException ignored) {}
+            track.release();
+        }
+    }
+
+    private void stopAudio() {
+        Thread t = player;
+        player = null;
+        if (t == null) return;
+        t.interrupt();
+        try { t.join(500); } catch (InterruptedException ignored) {}
+        audioQueue.clear();
     }
 
     /**
@@ -342,14 +456,22 @@ final class Session implements Runnable {
     private void sendHello() {
         byte[] n = name.getBytes(Charset.forName("UTF-8"));
         int nl = Math.min(n.length, 32);
-        byte[] p = new byte[11 + nl];
-        putShort(p, 0, 1);
+        int nm = Math.min(modes.length / 2, 255);
+        byte[] p = new byte[11 + nl + 2 + 4 * nm];
+        putShort(p, 0, PROTO_VERSION);
         putShort(p, 2, width);
         putShort(p, 4, height);
         putShort(p, 6, xdpi);
         putShort(p, 8, ydpi);
         p[10] = (byte) nl;
         System.arraycopy(n, 0, p, 11, nl);
+        int o = 11 + nl;
+        p[o++] = (byte) HELLO_AUDIO;
+        p[o++] = (byte) nm;
+        for (int i = 0; i < nm; i++, o += 4) {
+            putShort(p, o, modes[2 * i]);
+            putShort(p, o + 2, modes[2 * i + 1]);
+        }
         lastHello = SystemClock.uptimeMillis();
         send(MSG_HELLO, p, p.length);
     }

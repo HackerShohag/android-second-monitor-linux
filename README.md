@@ -6,21 +6,30 @@ The PC gets a native monitor (an [evdi](https://github.com/DisplayLink/evdi) vir
 GNOME treats it like any plugged-in screen: extend, arrange, scale, remembered layout. Frames are
 encoded to H.264 and sent over Android Open Accessory (raw USB bulk transfers). There is no VNC,
 RDP, network or ADB involved. The phone decodes with `MediaCodec` and shows the stream fullscreen.
+The phone's speaker is added too, as a normal output device in the PC's sound settings.
 
 ```
 GNOME/mutter ─► evdi output ─► evdi-aoa-display (x264) ─► USB AOA ─► Android app (MediaCodec)
+PipeWire ─► "<phone> speaker" sink ─┘                                 └─► AudioTrack
 ```
 
 Tested with an Arch Linux host (GNOME 51 Wayland, mutter 51) and a Samsung Galaxy J2 Prime
-(LineageOS 14.1 / Android 7.1). Any Android 5.0+ phone that supports USB accessory mode should work.
+(LineageOS 14.1 / Android 7.1). Any Android 5.0+ phone with USB accessory mode should work.
+Any desktop that handles monitor hot-plug (GNOME, KDE Plasma, ...) and any PipeWire system should work.
 
-## Host requirements (Arch Linux)
+## Host requirements
+
+Arch Linux:
 
 ```bash
 sudo pacman -S --needed base-devel linux-headers libusb gstreamer gst-plugins-base \
-     gst-plugins-good gst-plugins-bad gst-plugins-ugly
+     gst-plugins-good gst-plugins-bad gst-plugins-ugly libpipewire
 yay -S evdi-dkms        # also in chaotic-aur; provides the module and libevdi
 ```
+
+Debian / Ubuntu: `build-essential pkg-config libusb-1.0-0-dev libgstreamer1.0-dev
+libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-ugly libpipewire-0.3-dev evdi-dkms libevdi-dev`
+(names differ slightly on other distros). Without PipeWire the display still works, without the speaker.
 
 To build the APK yourself you also need a JDK and the Android SDK (`build-tools` and a `platforms;android-*`).
 Otherwise, use the APKs from the [releases page](https://github.com/HackerShohag/USBDisplayAOA/releases).
@@ -55,9 +64,14 @@ Plugging in the phone does everything: udev starts `evdi-aoa-display@SERIAL.serv
 user service), the phone switches to accessory mode, the app opens, and a new monitor appears
 in GNOME Settings → Displays. Unplug the phone, or turn off its screen, and the monitor goes away.
 
-- The native mode is 960×540 (qHD). 1280×720, 1600×900 and 1920×1080 are also offered and are
-  scaled to fit the phone screen.
-- Each phone gets its own monitor identity, so GNOME remembers its position separately.
+- The phone's native resolution is the default. Lower and higher modes are offered too, from
+  about 736×414 up to the largest its video decoder can play, both in the phone's aspect ratio
+  and in 16:9. Pick one in Settings → Displays: lower is lighter on an old phone, and higher is
+  sharper but scaled down.
+- The phone appears in Settings → Sound as `<model> speaker`. Choose it to play the PC's
+  audio on the phone. The choice is remembered for the next time it is plugged in.
+- Each phone gets its own monitor identity, so the desktop remembers its position, orientation and
+  resolution separately.
 - Only phones enrolled by `install.sh` are switched to accessory mode. Other USB/Android devices
   are never touched. Run `sudo ./install.sh SERIAL` to add a phone.
 - Logs: `journalctl --user -u 'evdi-aoa-display@*'`.
@@ -68,17 +82,18 @@ in GNOME Settings → Displays. Unplug the phone, or turn off its screen, and th
 mutter 49+ can scan out a 10-bit (AR30) buffer directly on the evdi output. evdi accepts the
 buffer but cannot display it, so the monitor stays black. `install.sh` adds a small evdi patch
 (`system/evdi-format-check.patch`) that rejects such buffers, so mutter falls back to an 8-bit copy.
-A pacman hook re-applies the patch whenever `evdi-dkms` is updated.
+On Arch, a pacman hook re-applies the patch whenever `evdi-dkms` is updated. On other distros, run
+`sudo ./install.sh` again after an evdi update.
 
 ## Uninstall
 
 ```bash
 sudo ./install.sh --uninstall
-adb uninstall com.shohag.aoadisplay
+adb uninstall org.raven.aoadisplay
 ```
 
 ## License
 
 GPL-3.0-or-later, © 2026 Md. Abdullah Al Mamun <HackerShohag@outlook.com>.
 `system/evdi-format-check.patch` modifies the evdi kernel module and is GPL-2.0-only, like evdi itself.
-The daemon links to libevdi (LGPL-2.1), libusb, GStreamer and x264.
+The daemon links to libevdi (LGPL-2.1), libusb, GStreamer, x264 and PipeWire.

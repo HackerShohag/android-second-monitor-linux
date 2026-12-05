@@ -8,6 +8,7 @@
  */
 #define _GNU_SOURCE
 #include "aoa.h"
+#include "audio.h"
 #include "edid.h"
 #include "encoder.h"
 #include "log.h"
@@ -42,6 +43,8 @@ static volatile sig_atomic_t g_quit;
 struct hello {
 	int version, width, height, xdpi, ydpi;
 	char name[64];
+	int flags, n_modes;
+	struct edid_mode modes[EDID_MAX_MODES];
 };
 
 enum state { WAIT_HELLO, STREAMING };
@@ -73,6 +76,11 @@ struct app {
 	/* encoder (replaced only by the main thread, under enc_lock) */
 	pthread_mutex_t enc_lock;
 	encoder *enc;
+
+	/* phone speaker */
+	audio_sink *sink;
+	pthread_t audio_th;
+	atomic_bool audio_stop, audio_resend;
 
 	/* display source */
 	evdi_handle evdi;
@@ -143,13 +151,32 @@ static void handle_message(struct app *a, uint8_t type, const uint8_t *p, uint32
 		if (n >= sizeof(h.name))
 			n = sizeof(h.name) - 1;
 		memcpy(h.name, p + 11, n);
+		/* v2: capabilities and the modes the phone can decode */
+		const uint8_t *q = p + 11 + p[10];
+		const uint8_t *end = p + len;
+		if (h.version >= 2 && q + 2 <= end) {
+			int cnt = q[1];
+			h.flags = q[0];
+			q += 2;
+			for (int i = 0; i < cnt && q + 4 <= end; i++, q += 4) {
+				int w = proto_get_u16(q) & ~1, ht = proto_get_u16(q + 2) & ~1;
+				bool dup = false;
+				if (w < 320 || ht < 200 || w > 4094 || ht > 4094)
+					continue;
+				for (int k = 0; k < h.n_modes; k++)
+					dup |= h.modes[k].w == w && h.modes[k].h == ht;
+				if (!dup && h.n_modes < EDID_MAX_MODES)
+					h.modes[h.n_modes++] = (struct edid_mode){ w, ht };
+			}
+		}
 		pthread_mutex_lock(&a->hello_lock);
 		a->hello = h;
 		pthread_mutex_unlock(&a->hello_lock);
 		a->got_bye = false;
 		a->hello_seq++;
-		log_info("phone app ready: %s %dx%d (%d dpi, protocol v%d)", h.name, h.width,
-			 h.height, h.xdpi, h.version);
+		log_info("phone app ready: %s %dx%d (%d dpi, protocol v%d, %d modes%s)", h.name,
+			 h.width, h.height, h.xdpi, h.version, h.n_modes,
+			 h.flags & HELLO_AUDIO ? ", speaker" : "");
 		break;
 	}
 	case MSG_KEYFRAME:
@@ -397,11 +424,60 @@ static void draw_test_pattern(struct app *a)
 	a->frame_no++;
 }
 
+/* ------------------------------------------------------------------- audio */
+
+static void *audio_main(void *arg)
+{
+	struct app *a = arg;
+	uint8_t buf[AUDIO_RATE * AUDIO_FRAME / 50]; /* 20 ms */
+
+	while (!a->audio_stop && !a->dev_gone) {
+		if (a->audio_resend) {
+			uint8_t cfg[6];
+			a->audio_resend = false;
+			proto_put_u32(cfg, AUDIO_RATE);
+			cfg[4] = AUDIO_CHANNELS;
+			cfg[5] = 1; /* s16le */
+			send_msg(a, MSG_AUDIO_CONFIG, 0, cfg, sizeof(cfg), CTRL_WRITE_TMO_MS);
+		}
+		size_t n = audio_sink_read(a->sink, buf, sizeof(buf), 50);
+		if (n)
+			send_msg(a, MSG_AUDIO, 0, buf, n, CTRL_WRITE_TMO_MS);
+	}
+	return NULL;
+}
+
+static void audio_start(struct app *a, const struct hello *h)
+{
+	if (a->sink || !(h->flags & HELLO_AUDIO))
+		return;
+	a->sink = audio_sink_new(h->name, a->serial_found);
+	if (!a->sink)
+		return;
+	a->audio_stop = false;
+	a->audio_resend = true;
+	pthread_create(&a->audio_th, NULL, audio_main, a);
+}
+
+static void audio_stop(struct app *a)
+{
+	if (!a->sink)
+		return;
+	a->audio_stop = true;
+	pthread_join(a->audio_th, NULL);
+	audio_sink_free(a->sink);
+	a->sink = NULL;
+	log_info("speaker removed");
+}
+
 static int display_connect(struct app *a)
 {
 	struct hello h;
-	uint8_t edid[EDID_LEN];
-	int w_mm = 0, h_mm = 0;
+	uint8_t edid[EDID_MAX_LEN];
+	struct edid_mode modes[EDID_MAX_MODES];
+	int n, w_mm = 0, h_mm = 0;
+	long max_area = 0;
+	size_t len;
 
 	pthread_mutex_lock(&a->hello_lock);
 	h = a->hello;
@@ -413,22 +489,35 @@ static int display_connect(struct app *a)
 		free(a->fb);
 		a->fb = calloc((size_t)a->w * a->h, 4);
 		draw_test_pattern(a);
+		audio_start(a, &h);
 		return stream_start(a);
 	}
 	if (h.xdpi > 0 && h.ydpi > 0) {
 		w_mm = h.width * 254 / (h.xdpi * 10);
 		h_mm = h.height * 254 / (h.ydpi * 10);
 	}
-	edid_build(edid, h.name, a->serial_found, w_mm, h_mm);
-	evdi_connect2(a->evdi, edid, EDID_LEN, EDID_MAX_W * EDID_MAX_H,
-		      EDID_MAX_W * EDID_MAX_H * 60);
+	if (h.n_modes > 0) {
+		n = h.n_modes;
+		memcpy(modes, h.modes, sizeof(modes[0]) * n);
+	} else {
+		n = edid_default_modes(modes);
+	}
+	for (int i = 0; i < n; i++)
+		if ((long)modes[i].w * modes[i].h > max_area)
+			max_area = (long)modes[i].w * modes[i].h;
+	len = edid_build(edid, h.name, a->serial_found, w_mm, h_mm, modes, n);
+	evdi_connect2(a->evdi, edid, (unsigned)len, (uint32_t)max_area,
+		      (uint32_t)(max_area * 60));
 	a->evdi_connected = true;
-	log_info("monitor \"%s\" connected (%dx%d mm)", h.name, w_mm, h_mm);
+	log_info("monitor \"%s\" connected (%dx%d mm, %d modes, preferred %dx%d)", h.name,
+		 w_mm, h_mm, n, modes[0].w, modes[0].h);
+	audio_start(a, &h);
 	return 0;
 }
 
 static void display_disconnect(struct app *a)
 {
+	audio_stop(a);
 	encoder_replace(a, NULL);
 	if (a->evdi_connected) {
 		if (a->buf_registered)
@@ -560,6 +649,7 @@ static bool run_session(struct app *a, libusb_device *dev, bool fresh)
 			seen_hello = a->hello_seq;
 			if (a->w > 0)
 				stream_start(a);
+			a->audio_resend = true;
 			continue;
 		}
 		if (a->want_key) {
@@ -628,7 +718,7 @@ int main(int argc, char **argv)
 		.evdi = EVDI_INVALID_HANDLE,
 	};
 	struct sigaction sa = { .sa_handler = on_signal };
-	int c, switches = 0, rc = 0;
+	int c, switches = 0, busy = 0, rc = 0;
 	bool fresh = false, gave_up = false;
 	uint64_t seen_normal_ms = 0, next_switch_ms = 0;
 	uint64_t deadline;
@@ -682,6 +772,12 @@ int main(int argc, char **argv)
 			break;
 		}
 		if (fr == FIND_NONE) {
+			if (gave_up) {
+				/* unplugged after we gave up: the next plug-in starts over */
+				gave_up = false;
+				switches = busy = 0;
+				seen_normal_ms = next_switch_ms = 0;
+			}
 			if (now_ms() > deadline) {
 				log_info("phone %s not present, exiting", a.serial ? a.serial : "");
 				break;
@@ -714,16 +810,21 @@ int main(int argc, char **argv)
 				sleep_ms(1000);
 				continue;
 			}
-			switches++;
 			log_info("switching phone %s to accessory mode", a.serial_found);
-			aoa_switch(dev);
+			int r = aoa_switch(dev);
 			libusb_unref_device(dev);
+			/* a phone that times out is busy, not unwilling: retry for ~30 s */
+			if (r == LIBUSB_ERROR_TIMEOUT && ++busy <= 15) {
+				next_switch_ms = now_ms() + 1000;
+				continue;
+			}
+			switches++;
 			next_switch_ms = now + REENUM_WAIT_MS;
 			fresh = true;
 			continue;
 		}
 
-		switches = 0;
+		switches = busy = 0;
 		gave_up = false;
 		seen_normal_ms = next_switch_ms = 0;
 		fresh = run_session(&a, dev, fresh);

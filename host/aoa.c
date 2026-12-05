@@ -138,6 +138,12 @@ static int handshake(libusb_device *dev)
 	{
 		r = libusb_control_transfer(h, LIBUSB_ENDPOINT_IN | LIBUSB_REQUEST_TYPE_VENDOR,
 					    AOA_GET_PROTOCOL, 0, 0, proto, 2, 1000);
+		if (r == LIBUSB_ERROR_TIMEOUT) {
+			/* still busy reconfiguring USB (e.g. right after plug-in) */
+			log_info("phone not answering USB requests yet");
+			libusb_close(h);
+			return r;
+		}
 		if (r < 2 || (proto[0] | proto[1] << 8) < 1) {
 			log_err("phone does not support Android Open Accessory (r=%d)", r);
 			libusb_close(h);

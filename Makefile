@@ -4,12 +4,12 @@
 PREFIX  ?= /usr/local
 CC      ?= cc
 CFLAGS  ?= -O2 -g -Wall -Wextra
-PKGS     = libusb-1.0 gstreamer-1.0 gstreamer-app-1.0 gstreamer-video-1.0
+PKGS     = libusb-1.0 gstreamer-1.0 gstreamer-app-1.0 gstreamer-video-1.0 libpipewire-0.3
 EVDI_CFLAGS ?=
 EVDI_LIBS   ?= -levdi
 
 BUILD = build
-SRCS  = host/main.c host/aoa.c host/edid.c host/encoder.c
+SRCS  = host/main.c host/aoa.c host/edid.c host/encoder.c host/audio.c
 BIN   = $(BUILD)/evdi-aoa-display
 APKS  = $(BUILD)/evdi-aoa-display-headless.apk $(BUILD)/evdi-aoa-display-launcher.apk
 
