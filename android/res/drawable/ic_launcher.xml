@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SPDX-License-Identifier: GPL-3.0-or-later
+  Copyright (C) 2026 Md. Abdullah Al Mamun <HackerShohag@outlook.com>
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path android:fillColor="#FF1E88E5"
+        android:pathData="M24,2A22,22 0,1 1,24 46A22,22 0,1 1,24 2Z" />
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M11,13h26a2,2 0,0 1,2 2v15a2,2 0,0 1,-2 2H11a2,2 0,0 1,-2 -2V15a2,2 0,0 1,2 -2zM12,16v13h24V16zM20,34h8v2h3v2H17v-2h3z" />
+</vector>

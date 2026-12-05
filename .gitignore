@@ -1,0 +1,10 @@
+# build output
+/build/
+/android/build/
+*.apk
+*.idsig
+*.jks
+*.keystore
+# notes and design docs are kept out of the repo
+*.md
+!README.md

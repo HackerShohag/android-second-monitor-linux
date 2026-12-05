@@ -1,0 +1,35 @@
+SPDX-License-Identifier: GPL-2.0-only
+Patch to the evdi kernel module (https://github.com/DisplayLink/evdi),
+which is GPL-2.0-only: Copyright (C) 2012 Red Hat,
+Copyright (c) 2015 - 2020 DisplayLink (UK) Ltd.
+Patch: Copyright (C) 2026 Md. Abdullah Al Mamun <HackerShohag@outlook.com>
+
+Reject framebuffers whose format the evdi planes cannot scan out. Without
+this, mutter 49+ zero-copies a 10-bit AR30 buffer onto the evdi output, the
+atomic commit fails with EINVAL and the monitor stays blank; with it, mutter
+falls back to copying into an 8-bit buffer.
+
+diff --git a/evdi_fb.c b/evdi_fb.c
+index b53405d..5fef352 100644
+--- a/evdi_fb.c
++++ b/evdi_fb.c
+@@ -267,6 +267,19 @@ struct drm_framebuffer *evdi_fb_user_fb_create(
+ 		return ERR_PTR(-EINVAL);
+ 	}
+ 
++	/* evdi-aoa-display: only accept formats the planes can scan out, so
++	 * compositors fall back to a copy instead of committing e.g. AR30.
++	 */
++	switch (mode_cmd->pixel_format) {
++	case DRM_FORMAT_XRGB8888:
++	case DRM_FORMAT_ARGB8888:
++	case DRM_FORMAT_XBGR8888:
++	case DRM_FORMAT_ABGR8888:
++		break;
++	default:
++		return ERR_PTR(-EINVAL);
++	}
++
+ 	obj = drm_gem_object_lookup(file, mode_cmd->handles[0]);
+ 	if (obj == NULL)
+ 		return ERR_PTR(-ENOENT);

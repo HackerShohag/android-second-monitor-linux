@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SPDX-License-Identifier: GPL-3.0-or-later
+  Copyright (C) 2026 Md. Abdullah Al Mamun <HackerShohag@outlook.com>
+-->
+<resources>
+    <!-- Must match AOA_MANUFACTURER / AOA_MODEL / AOA_VERSION in host/aoa.h -->
+    <usb-accessory manufacturer="Shohag" model="ArchUSBDisplay" version="1.0" />
+</resources>

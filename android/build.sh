@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Md. Abdullah Al Mamun <HackerShohag@outlook.com>
+#
+# Build the Android app without Gradle: javac -> d8 -> aapt2 -> zipalign -> apksigner.
+# Usage: android/build.sh OUTPUT.apk [headless|launcher]
+#   headless : no app-drawer icon, opens only when the computer connects (default)
+#   launcher : same app with a normal launcher icon
+set -euo pipefail
+
+OUT=$(realpath -m "${1:-build/evdi-aoa-display-headless.apk}")
+VARIANT=${2:-headless}
+cd "$(dirname "$0")"
+
+SDK=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/opt/android-sdk}}
+BT=${BUILD_TOOLS:-$(ls -d "$SDK"/build-tools/* | sort -V | tail -n1)}
+JAR=${ANDROID_JAR:-$(ls -d "$SDK"/platforms/android-* | sort -V | tail -n1)/android.jar}
+# Signing: set KEYSTORE, KEY_ALIAS, KS_PASS and KEY_PASS for a release key;
+# by default a local debug key is created in ~/.android.
+KEYSTORE=${KEYSTORE:-$HOME/.android/evdi-aoa-display.jks}
+KEY_ALIAS=${KEY_ALIAS:-evdi-aoa}
+export KS_PASS=${KS_PASS:-android}
+export KEY_PASS=${KEY_PASS:-$KS_PASS}
+[ -f "$JAR" ] || { echo "android.jar not found (set ANDROID_HOME)" >&2; exit 1; }
+
+rm -rf build && mkdir -p build/classes build/dex build/res
+
+case "$VARIANT" in
+    headless) LAUNCHER='' ;;
+    launcher) LAUNCHER='<intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>' ;;
+    *) echo "unknown variant: $VARIANT" >&2; exit 1 ;;
+esac
+sed "s|<!--LAUNCHER-->|$LAUNCHER|" AndroidManifest.xml > build/AndroidManifest.xml
+
+javac -nowarn --release 8 -classpath "$JAR" -d build/classes \
+    $(find src -name '*.java') 2>&1 | grep -v 'warning: \[options\]' || true
+[ -n "$(find build/classes -name '*.class')" ] || { echo "javac failed" >&2; exit 1; }
+
+"$BT/d8" --release --min-api 21 --lib "$JAR" --output build/dex $(find build/classes -name '*.class')
+
+"$BT/aapt2" compile --dir res -o build/res/res.zip
+"$BT/aapt2" link -o build/unaligned.apk -I "$JAR" --manifest build/AndroidManifest.xml \
+    --min-sdk-version 21 --target-sdk-version 25 build/res/res.zip
+(cd build/dex && zip -qj ../unaligned.apk classes.dex)
+
+"$BT/zipalign" -f -p 4 build/unaligned.apk build/aligned.apk
+
+if [ ! -f "$KEYSTORE" ]; then
+    mkdir -p "$(dirname "$KEYSTORE")"
+    keytool -genkeypair -noprompt -keystore "$KEYSTORE" -storepass "$KS_PASS" -keypass "$KEY_PASS" \
+        -alias "$KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=evdi-aoa-display" >/dev/null
+fi
+"$BT/apksigner" sign --ks "$KEYSTORE" --ks-key-alias "$KEY_ALIAS" \
+    --ks-pass env:KS_PASS --key-pass env:KEY_PASS \
+    --out "$OUT" build/aligned.apk
+rm -f "$OUT.idsig"
+echo "built $OUT"

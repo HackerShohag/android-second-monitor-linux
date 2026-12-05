@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Md. Abdullah Al Mamun <HackerShohag@outlook.com>
+#
+# Re-apply the evdi format fix whenever evdi-dkms is installed or upgraded.
+# Runs before 70-dkms-install.hook, so DKMS builds the patched source.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = evdi-dkms
+Target = evdi-dkms-git
+Target = evdi
+Target = evdi-git
+
+[Action]
+Description = Patching evdi for evdi-aoa-display...
+When = PostTransaction
+Exec = /usr/local/lib/evdi-aoa-display/evdi-patch.sh

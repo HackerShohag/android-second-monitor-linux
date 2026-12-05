@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Md. Abdullah Al Mamun <HackerShohag@outlook.com>
+#
+# Per-phone user service, started by udev (70-evdi-aoa-display.rules) when an
+# enrolled phone is plugged in. %I is the phone's USB serial number.
+[Unit]
+Description=USB display on Android phone %I
+ConditionUser=!@system
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/evdi-aoa-display --serial %I
+Restart=on-failure
+RestartSec=2
