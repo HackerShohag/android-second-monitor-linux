@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Md. Abdullah Al Mamun <HackerShohag@outlook.com>
 #
-# Build the Android app without Gradle: javac -> d8 -> aapt2 -> zipalign -> apksigner.
+# Build the Android app without Gradle: javac -> aapt2 -> R8 -> zipalign -> apksigner.
 # Usage: android/build.sh OUTPUT.apk [headless|launcher]
 #   headless : no app-drawer icon, opens only when the computer connects (default)
 #   launcher : same app with a normal launcher icon
@@ -40,11 +40,15 @@ javac -nowarn --release 8 -classpath "$JAR" -d build/classes \
     $(find src -name '*.java' | LC_ALL=C sort) 2>&1 | grep -v 'warning: \[options\]' || true
 [ -n "$(find build/classes -name '*.class')" ] || { echo "javac failed" >&2; exit 1; }
 
-"$BT/d8" --release --min-api 21 --lib "$JAR" --output build/dex $(find build/classes -name '*.class' | LC_ALL=C sort)
-
 "$BT/aapt2" compile --dir res -o build/res/res.zip
+# --proguard writes keep rules for the components in the manifest
 "$BT/aapt2" link -o build/unaligned.apk -I "$JAR" --manifest build/AndroidManifest.xml \
-    --min-sdk-version 21 --target-sdk-version 25 build/res/res.zip
+    --min-sdk-version 21 --target-sdk-version 25 --proguard build/aapt-rules.pro build/res/res.zip
+
+# R8 (shipped in d8.jar) shrinks and optimizes the code while converting it to dex
+java -cp "$BT/lib/d8.jar" com.android.tools.r8.R8 --release --min-api 21 --lib "$JAR" \
+    --pg-conf build/aapt-rules.pro --pg-conf proguard-rules.pro --output build/dex \
+    $(find build/classes -name '*.class' | LC_ALL=C sort)
 # fixed time and mode, so the APK does not depend on when or where it was built
 chmod 644 build/dex/classes.dex
 TZ=UTC touch -d @1230768000 build/dex/classes.dex
