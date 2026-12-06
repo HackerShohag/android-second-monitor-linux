@@ -1,0 +1,15 @@
+<p>USB Display turns your phone into a real external monitor for a Linux computer, connected with a USB cable.</p>
+
+<p>It needs the free evdi-aoa-display program on the PC (setup: <a href="https://github.com/HackerShohag/android-second-monitor-linux">github.com/HackerShohag/android-second-monitor-linux</a>). The PC then gets a native monitor: you extend your desktop onto the phone, arrange and rotate it like any plugged-in screen, and play the PC's sound through the phone speaker.</p>
+
+<p>Features:</p>
+<ul>
+<li>Wired over USB (Android Open Accessory): no Wi-Fi, no VNC, no pairing</li>
+<li>H.264 video, decoded by the phone's hardware decoder where available</li>
+<li>The PC lists resolutions from 736x414 up to the most your phone can decode</li>
+<li>The phone speaker appears as a sound output on the PC</li>
+<li>Several phones can be connected at once, and each one's layout is remembered</li>
+<li>No internet permission, no ads, no tracking</li>
+</ul>
+
+<p>Tested with a Galaxy J2 Prime (Android 7.1), OnePlus 6 (Android 15) and Redmi 9 (Android 16), on a PC running Arch Linux with GNOME.</p>
