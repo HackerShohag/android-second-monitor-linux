@@ -154,7 +154,6 @@ static int handshake(libusb_device *dev)
 		    (r = send_string(h, 1, AOA_MODEL)) ||
 		    (r = send_string(h, 2, AOA_DESCRIPTION)) ||
 		    (r = send_string(h, 3, AOA_VERSION)) ||
-		    (r = send_string(h, 4, AOA_URI)) ||
 		    (r = send_string(h, 5, AOA_SERIAL))) {
 			log_err("AOA identification failed: %s", libusb_strerror(r));
 			libusb_close(h);

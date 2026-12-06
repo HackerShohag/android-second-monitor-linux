@@ -670,7 +670,7 @@ static bool run_session(struct app *a, libusb_device *dev, bool fresh)
 	int seen_hello;
 	uint64_t wait_since;
 	bool nudged = fresh; /* only nudge a phone we did not just switch */
-	bool reset = false;
+	bool reset = false, hinted = false;
 
 	if (aoa_open(dev, &a->dev) != 0)
 		return false;
@@ -707,6 +707,11 @@ static bool run_session(struct app *a, libusb_device *dev, bool fresh)
 				reset = true;
 				a->dev_gone = true;
 				continue;
+			}
+			if (!hinted && now_ms() - wait_since > 15000) {
+				hinted = true;
+				log_info("no answer from the USB Display app on phone %s: install it, "
+					 "or accept its prompt on the phone; waiting", a->serial_found);
 			}
 			sleep_ms(50);
 			continue;

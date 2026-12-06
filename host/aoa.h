@@ -15,7 +15,9 @@
 #define AOA_MODEL        "ArchUSBDisplay"
 #define AOA_DESCRIPTION  "EVDI USB external display"
 #define AOA_VERSION      "1.0"
-#define AOA_URI          "https://github.com/HackerShohag/USBDisplayAOA"
+/* No URI is sent on purpose: with one, a phone without the app shows a
+ * "No installed apps work with this USB accessory" dialog on every plug-in.
+ * Without it Android silently ignores the accessory. */
 #define AOA_SERIAL       "evdi-aoa-display"
 
 typedef struct {
