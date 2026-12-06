@@ -13,8 +13,12 @@ VARIANT=${2:-headless}
 cd "$(dirname "$0")"
 
 SDK=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/opt/android-sdk}}
-BT=${BUILD_TOOLS:-$(ls -d "$SDK"/build-tools/* | sort -V | tail -n1)}
-JAR=${ANDROID_JAR:-$(ls -d "$SDK"/platforms/android-* | sort -V | tail -n1)/android.jar}
+# Release builds are reproducible (F-Droid rebuilds them and checks they match
+# the published APK): keep these versions pinned.
+BT=${BUILD_TOOLS:-$SDK/build-tools/35.0.0}
+JAR=${ANDROID_JAR:-$SDK/platforms/android-35/android.jar}
+[ -x "$BT/d8" ] || BT=$(ls -d "$SDK"/build-tools/* | sort -V | tail -n1)
+[ -f "$JAR" ] || JAR=$(ls -d "$SDK"/platforms/android-* | sort -V | tail -n1)/android.jar
 # Signing: set KEYSTORE, KEY_ALIAS, KS_PASS and KEY_PASS for a release key;
 # by default a local debug key is created in ~/.android.
 KEYSTORE=${KEYSTORE:-$HOME/.android/evdi-aoa-display.jks}
@@ -33,15 +37,18 @@ esac
 sed "s|<!--LAUNCHER-->|$LAUNCHER|" AndroidManifest.xml > build/AndroidManifest.xml
 
 javac -nowarn --release 8 -classpath "$JAR" -d build/classes \
-    $(find src -name '*.java') 2>&1 | grep -v 'warning: \[options\]' || true
+    $(find src -name '*.java' | LC_ALL=C sort) 2>&1 | grep -v 'warning: \[options\]' || true
 [ -n "$(find build/classes -name '*.class')" ] || { echo "javac failed" >&2; exit 1; }
 
-"$BT/d8" --release --min-api 21 --lib "$JAR" --output build/dex $(find build/classes -name '*.class')
+"$BT/d8" --release --min-api 21 --lib "$JAR" --output build/dex $(find build/classes -name '*.class' | LC_ALL=C sort)
 
 "$BT/aapt2" compile --dir res -o build/res/res.zip
 "$BT/aapt2" link -o build/unaligned.apk -I "$JAR" --manifest build/AndroidManifest.xml \
     --min-sdk-version 21 --target-sdk-version 25 build/res/res.zip
-(cd build/dex && zip -qj ../unaligned.apk classes.dex)
+# fixed time and mode, so the APK does not depend on when or where it was built
+chmod 644 build/dex/classes.dex
+TZ=UTC touch -d @1230768000 build/dex/classes.dex
+(cd build/dex && TZ=UTC zip -qjX ../unaligned.apk classes.dex)
 
 "$BT/zipalign" -f -p 4 build/unaligned.apk build/aligned.apk
 
