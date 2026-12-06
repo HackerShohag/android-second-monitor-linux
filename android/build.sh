@@ -57,7 +57,9 @@ if [ ! -f "$KEYSTORE" ]; then
     keytool -genkeypair -noprompt -keystore "$KEYSTORE" -storepass "$KS_PASS" -keypass "$KEY_PASS" \
         -alias "$KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=evdi-aoa-display" >/dev/null
 fi
-"$BT/apksigner" sign --ks "$KEYSTORE" --ks-key-alias "$KEY_ALIAS" \
+# keep zipalign's layout, so the signed APK is the unsigned one plus the
+# signature (F-Droid copies our signature onto its own build to verify it)
+"$BT/apksigner" sign --alignment-preserved --ks "$KEYSTORE" --ks-key-alias "$KEY_ALIAS" \
     --ks-pass env:KS_PASS --key-pass env:KEY_PASS \
     --out "$OUT" build/aligned.apk
 rm -f "$OUT.idsig"
