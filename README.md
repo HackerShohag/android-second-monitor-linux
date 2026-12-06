@@ -46,7 +46,7 @@ libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-ugly libpipewire-0.3-dev e
 (names differ slightly on other distros). Without PipeWire the display still works, without the speaker.
 
 To build the APK yourself you also need a JDK and the Android SDK (`build-tools` and a `platforms;android-*`).
-Otherwise, use the APKs from the [releases page](https://github.com/HackerShohag/USBDisplayAOA/releases).
+Otherwise, use the APKs from the [releases page](https://github.com/HackerShohag/android-second-monitor-linux/releases).
 
 ## Install
 
