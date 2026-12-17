@@ -30,7 +30,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define VERSION "1.2.3"
+#define VERSION "1.2.4"
 #define PHONES_FILE "/etc/evdi-aoa-display/phones"
 
 #define PING_INTERVAL_MS   500
