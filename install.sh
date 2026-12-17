@@ -34,8 +34,19 @@ if [ "${1:-}" = "--uninstall" ]; then
     exit 0
 fi
 
-[ -x "$HERE/build/evdi-aoa-display" ] || die "build first: make"
-modinfo evdi >/dev/null 2>&1 || die "evdi kernel module missing: install evdi-dkms (AUR / chaotic-aur)"
+[ -x "$HERE/build/evdi-aoa-display" ] ||
+    die "build first (make), or use a release tarball (see Quick install in the README)"
+if ! "$HERE/build/evdi-aoa-display" --version >/dev/null 2>&1; then
+    missing=$(ldd "$HERE/build/evdi-aoa-display" 2>/dev/null | awk '/not found/ {printf " %s", $1}')
+    die "the PC program does not start${missing:+ (missing:$missing)}: install the packages listed in the README"
+fi
+if command -v gst-inspect-1.0 >/dev/null; then
+    gst-inspect-1.0 x264enc >/dev/null 2>&1 || gst-inspect-1.0 openh264enc >/dev/null 2>&1 ||
+        echo "warning: no H.264 encoder: install GStreamer's x264 (plugins-ugly) or openh264 plugin" >&2
+    gst-inspect-1.0 h264parse >/dev/null 2>&1 ||
+        echo "warning: h264parse missing: install GStreamer's plugins-bad" >&2
+fi
+modinfo evdi >/dev/null 2>&1 || die "evdi kernel module missing: install evdi-dkms (see the README)"
 
 # Phones exposing an ADB interface (class ff/42/01), or already in accessory mode.
 detect_serials() {
@@ -91,7 +102,7 @@ sed "s/initial_device_count=1/initial_device_count=${#serials[@]}/" \
 } > "$RULES"
 
 udevadm control --reload-rules
-lsmod | grep -q '^evdi ' || modprobe evdi
+grep -q '^evdi ' /proc/modules || modprobe evdi
 # one evdi output per phone; the module option only applies at load time
 if [ -w /sys/devices/evdi/add ]; then
     have=$(cat /sys/devices/evdi/count 2>/dev/null || echo 0)
