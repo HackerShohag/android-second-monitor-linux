@@ -1,5 +1,7 @@
 # USBDisplayAOA
 
+[![Build](https://github.com/HackerShohag/android-second-monitor-linux/actions/workflows/build.yml/badge.svg)](https://github.com/HackerShohag/android-second-monitor-linux/actions/workflows/build.yml)
+
 Use an Android phone as a real external monitor for a Linux PC, over the USB cable.
 
 The PC gets a native monitor (an [evdi](https://github.com/DisplayLink/evdi) virtual DRM output), so
@@ -31,47 +33,95 @@ Host: Arch Linux, GNOME 51 (Wayland), AMD + NVIDIA laptop, PipeWire 1.6. Several
 Any Android 5.0+ phone with USB accessory mode should work, as should any desktop that handles
 monitor hot-plug (GNOME, KDE Plasma, ...) and any PipeWire system.
 
-## Host requirements
+## What you need
 
-Arch Linux:
+- **A Linux PC** (x86_64 or aarch64) with the evdi kernel module. The PC program is Linux-only:
+  evdi, which creates the extra monitor, only exists on Linux. Windows and macOS are not supported.
+- **An Android 5.0+ phone** and a USB cable.
 
-```bash
-sudo pacman -S --needed base-devel linux-headers libusb gstreamer gst-plugins-base \
-     gst-plugins-good gst-plugins-bad gst-plugins-ugly libpipewire
-yay -S evdi-dkms        # also in chaotic-aur; provides the module and libevdi
-```
+Both parts are needed: the PC program creates the monitor, encodes it and sends it over USB, and the
+phone app shows it. The phone app alone does nothing.
 
-Debian / Ubuntu: `build-essential pkg-config libusb-1.0-0-dev libgstreamer1.0-dev
-libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-ugly libpipewire-0.3-dev evdi-dkms libevdi-dev`
-(names differ slightly on other distros). Without PipeWire the display still works, without the speaker.
+## Quick install (no building)
 
-To build the APK yourself you also need a JDK and the Android SDK (`build-tools` and a `platforms;android-*`).
-Otherwise, use the APKs from the [releases page](https://github.com/HackerShohag/android-second-monitor-linux/releases).
+1. Install evdi and the libraries the PC program uses:
 
-## Install
+   | Distro | Command |
+   |---|---|
+   | Arch | `sudo pacman -S --needed libusb gstreamer gst-plugins-base gst-plugins-bad gst-plugins-ugly libpipewire`, then `yay -S evdi-dkms` (AUR, also in chaotic-aur) |
+   | Debian 12+, Ubuntu 22.04+ | `sudo apt install evdi-dkms libusb-1.0-0 gstreamer1.0-plugins-base gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly` |
+   | Fedora | `sudo dnf install libusb1 gstreamer1-plugins-base gstreamer1-plugins-bad-free gstreamer1-plugin-openh264`. evdi is not packaged: install it from [DisplayLink/evdi](https://github.com/DisplayLink/evdi) (DKMS) or with DisplayLink's driver |
 
-1. Turn on **USB debugging** on the phone and plug it in (this is only used to find its serial).
-2. On the PC:
+   With Secure Boot on, DKMS asks you to enroll a signing key (MOK) at the next boot, so the evdi
+   module can load. The program also needs PipeWire's library, which current desktops already have;
+   without a running PipeWire the display still works, only the phone's speaker is missing.
+
+2. Turn on **USB debugging** on the phone and plug it in (this is only used to find its serial).
+3. From the [latest release](https://github.com/HackerShohag/android-second-monitor-linux/releases/latest),
+   download `evdi-aoa-display-VERSION-x86_64.tar.gz` (or `-aarch64`) and run:
 
    ```bash
-   make                     # host daemon + both APKs into build/
+   tar xf evdi-aoa-display-*-x86_64.tar.gz
+   cd evdi-aoa-display-*-x86_64
    sudo ./install.sh        # enrolls every connected phone; or: sudo ./install.sh SERIAL...
    ```
 
-3. Install one of the two Android apps. Both are the same app with the same package, so installing
-   one replaces the other:
+   The prebuilt program runs on distros with glibc 2.35 or newer: Debian 12+, Ubuntu 22.04+,
+   current Fedora and Arch (each is tested in CI). On older ones, [build from source](#build-from-source).
+
+4. Install one of the two phone apps from the same release. Both are the same app with the same
+   package, so installing one replaces the other:
    - `evdi-aoa-display-headless.apk`: no app-drawer icon. It opens only when the PC connects.
    - `evdi-aoa-display-launcher.apk`: also has a normal launcher icon.
 
-   ```bash
-   make install-apk                    # headless
-   make install-apk VARIANT=launcher
-   ```
+   Install it with `adb install evdi-aoa-display-headless.apk`, or copy it to the phone and open it
+   there (allow installing apps from this source when asked).
 
-4. Only on mutter 51.0 or 51.1: log out and back in once (`install.sh` says so when needed, see
+5. Only on mutter 51.0 or 51.1: log out and back in once (`install.sh` says so when needed, see
    [10-bit buffers and mutter 51.0/51.1](#10-bit-buffers-and-mutter-510511)).
-5. Plug in the phone. The first time, Android asks whether to open **USB Display** for this
+6. Plug in the phone. The first time, Android asks whether to open **USB Display** for this
    accessory: tick *Use by default* and press OK.
+
+## Build from source
+
+Install evdi (as above) and the build dependencies:
+
+| Distro | Command |
+|---|---|
+| Arch | `sudo pacman -S --needed base-devel git libdrm libusb gstreamer gst-plugins-base gst-plugins-bad gst-plugins-ugly libpipewire` |
+| Debian, Ubuntu | `sudo apt install build-essential pkg-config git libusb-1.0-0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libpipewire-0.3-dev libdrm-dev gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly` |
+| Fedora | `sudo dnf install gcc make pkgconf-pkg-config git libusb1-devel gstreamer1-devel gstreamer1-plugins-base-devel pipewire-devel libdrm-devel gstreamer1-plugins-bad-free gstreamer1-plugin-openh264` |
+
+`scripts/deps.sh build` installs exactly these. Then follow the quick install, but build instead of
+downloading:
+
+```bash
+make                     # PC program + both APKs into build/ (make host: PC program only)
+sudo ./install.sh
+make install-apk                    # headless app, with adb
+make install-apk VARIANT=launcher
+```
+
+`make` links the system libevdi: on Arch it comes with `evdi-dkms`, on Debian and Ubuntu also install
+`libevdi0-dev`. `make EVDI=bundled` downloads libevdi 1.15.1 and links it in instead, as the release
+binaries do; use it on Fedora, which has no libevdi package. `make EVDI=bundled dist` builds the
+release tarball.
+
+The APKs need a JDK and the Android SDK (`build-tools;35.0.0` and `platforms;android-35`).
+
+## Without installing anything on the PC
+
+On GNOME, the built-in Remote Desktop can also give a phone its own extra monitor, over Wi-Fi or
+over USB with the phone's USB tethering on. Nothing from this project is needed:
+
+1. Settings → System → Remote Desktop → Desktop Sharing: turn it on and set a username and password.
+2. Make it create a monitor instead of mirroring yours:
+   `gsettings set org.gnome.desktop.remote-desktop.rdp screen-share-mode extend`
+3. Connect from an RDP app on the phone, such as aFreeRDP.
+
+This works on GNOME only. Image and latency depend on the network and the RDP app, and you connect by
+hand each time. This project sends low-latency H.264 over USB, on any desktop, starts when the phone
+is plugged in, and adds the phone's speaker.
 
 ## Usage
 
@@ -95,6 +145,7 @@ in GNOME Settings → Displays. Unplug the phone, or turn off its screen, and th
   again, or `sudo ./install.sh SERIAL`. Until a phone is enrolled, plugging it in does nothing.
 - Logs: `journalctl --user -u 'evdi-aoa-display@*'`.
 - Manual run: `evdi-aoa-display --serial SERIAL [--bitrate 8000] [--fps 60] [--encoder x264|openh264] [--test-pattern] [-v]`.
+  The encoder is x264 when it is installed, otherwise openh264.
 
 ## 10-bit buffers and mutter 51.0/51.1
 
@@ -125,4 +176,5 @@ adb uninstall org.raven.aoadisplay
 ## License
 
 GPL-3.0-or-later, © 2026 Md. Abdullah Al Mamun <HackerShohag@outlook.com>.
-The daemon links to libevdi (LGPL-2.1), libusb, GStreamer, x264 and PipeWire.
+The daemon links to libevdi (LGPL-2.1), libusb, GStreamer, x264 or openh264, and PipeWire. The release
+binaries include libevdi 1.15.1; its license is `LICENSE.libevdi` in the release tarball.
