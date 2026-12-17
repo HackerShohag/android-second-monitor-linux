@@ -13,9 +13,11 @@ UNIT=/etc/systemd/user/evdi-aoa-display@.service
 RULES=/etc/udev/rules.d/70-evdi-aoa-display.rules
 MODPROBE=/etc/modprobe.d/evdi-aoa-display.conf
 MODLOAD=/etc/modules-load.d/evdi-aoa-display.conf
-LIBDIR=/usr/local/lib/evdi-aoa-display
-HOOK=/etc/pacman.d/hooks/60-evdi-aoa-display.hook
+ENVGEN=/etc/systemd/user-environment-generators/60-evdi-aoa-display
 PHONES=/etc/evdi-aoa-display/phones
+# left by versions up to 1.2.3, which patched the evdi kernel module
+OLD_LIBDIR=/usr/local/lib/evdi-aoa-display
+OLD_HOOK=/etc/pacman.d/hooks/60-evdi-aoa-display.hook
 HERE=$(cd "$(dirname "$0")" && pwd)
 
 die() { echo "error: $*" >&2; exit 1; }
@@ -25,11 +27,10 @@ if [ "${1:-}" = "--uninstall" ]; then
     for s in $(grep -o 'evdi-aoa-display@[^"]*\.service' "$RULES" 2>/dev/null | sort -u); do
         echo "enrolled: ${s#evdi-aoa-display@}"
     done
-    rm -f "$BIN" "$UNIT" "$RULES" "$MODPROBE" "$MODLOAD" "$HOOK"
-    rm -rf "$LIBDIR" "${PHONES%/*}"
+    rm -f "$BIN" "$UNIT" "$RULES" "$MODPROBE" "$MODLOAD" "$ENVGEN" "$OLD_HOOK"
+    rm -rf "$OLD_LIBDIR" "${PHONES%/*}"
     udevadm control --reload-rules
-    echo "uninstalled (the evdi module stays loaded until reboot;"
-    echo "reinstall evdi-dkms to drop the evdi format patch)"
+    echo "uninstalled (the evdi module stays loaded until reboot)"
     exit 0
 fi
 
@@ -65,12 +66,11 @@ mapfile -t serials < <(
 [ ${#serials[@]} -gt 0 ] || die "no phone found: connect it with USB debugging on, or pass its serial"
 
 install -Dm755 "$HERE/build/evdi-aoa-display" "$BIN"
-install -Dm755 "$HERE/system/evdi-patch.sh" "$LIBDIR/evdi-patch.sh"
-install -Dm644 "$HERE/system/evdi-format-check.patch" "$LIBDIR/evdi-format-check.patch"
-if [ -d /etc/pacman.d ]; then
-    install -Dm644 "$HERE/system/60-evdi-aoa-display.hook" "$HOOK"
-fi
-"$LIBDIR/evdi-patch.sh" --rebuild
+install -Dm755 "$HERE/system/evdi-aoa-display-env" "$ENVGEN"
+# Versions up to 1.2.3 patched evdi. The patch is no longer needed: stop
+# re-applying it, so the next evdi update brings back the stock module.
+rm -f "$OLD_HOOK"
+rm -rf "$OLD_LIBDIR"
 install -Dm644 "$HERE/system/evdi-aoa-display@.service" "$UNIT"
 install -d "${PHONES%/*}"
 {
@@ -113,4 +113,7 @@ done
 echo "installed $BIN"
 printf 'enrolled phone: %s\n' "${serials[@]}"
 echo "Install the Android app (build/evdi-aoa-display-*.apk), then re-plug the phone."
-echo "If the evdi module was just patched, reboot once to load it."
+if [ -n "$("$ENVGEN")" ]; then
+    echo "mutter 51.0/51.1 found: log out and back in once, so mutter uses a format"
+    echo "the evdi output can show (fixed in mutter 51.2, see README)."
+fi

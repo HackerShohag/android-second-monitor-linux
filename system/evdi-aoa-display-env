@@ -1,0 +1,22 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Md. Abdullah Al Mamun <HackerShohag@outlook.com>
+#
+# systemd user environment generator, run at every login.
+#
+# mutter 51.0 and 51.1 zero-copy a 10-bit (AR30) buffer onto evdi outputs.
+# evdi's planes only support 8-bit formats, so every page flip fails and the
+# phone's monitor stays black (GNOME/mutter#5100, fixed in mutter 51.2). On
+# those two versions only, make mutter copy frames for secondary GPUs through
+# the CPU instead, which picks a format evdi supports. On any other version
+# this prints nothing, so a mutter upgrade drops the workaround by itself.
+
+[ -n "${MUTTER_DEBUG_MULTI_GPU_FORCE_COPY_MODE:-}" ] && exit 0
+
+version=$( (mutter --version || gnome-shell --version) 2>/dev/null | head -n1)
+case "$version" in
+"mutter 51.0" | "mutter 51.1" | "GNOME Shell 51.0" | "GNOME Shell 51.1")
+    echo MUTTER_DEBUG_MULTI_GPU_FORCE_COPY_MODE=primary-gpu-cpu
+    ;;
+esac
+exit 0

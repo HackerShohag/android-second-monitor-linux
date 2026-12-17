@@ -68,7 +68,8 @@ Otherwise, use the APKs from the [releases page](https://github.com/HackerShohag
    make install-apk VARIANT=launcher
    ```
 
-4. Reboot once. This loads the patched evdi module (see below).
+4. Only on mutter 51.0 or 51.1: log out and back in once (`install.sh` says so when needed, see
+   [10-bit buffers and mutter 51.0/51.1](#10-bit-buffers-and-mutter-510511)).
 5. Plug in the phone. The first time, Android asks whether to open **USB Display** for this
    accessory: tick *Use by default* and press OK.
 
@@ -95,13 +96,24 @@ in GNOME Settings → Displays. Unplug the phone, or turn off its screen, and th
 - Logs: `journalctl --user -u 'evdi-aoa-display@*'`.
 - Manual run: `evdi-aoa-display --serial SERIAL [--bitrate 8000] [--fps 60] [--encoder x264|openh264] [--test-pattern] [-v]`.
 
-## Why evdi is patched
+## 10-bit buffers and mutter 51.0/51.1
 
-mutter 49+ can scan out a 10-bit (AR30) buffer directly on the evdi output. evdi accepts the
-buffer but cannot display it, so the monitor stays black. `install.sh` adds a small evdi patch
-(`system/evdi-format-check.patch`) that rejects such buffers, so mutter falls back to an 8-bit copy.
-On Arch, a pacman hook re-applies the patch whenever `evdi-dkms` is updated. On other distros, run
-`sudo ./install.sh` again after an evdi update.
+The stock evdi module works; nothing needs to be patched. evdi outputs only support 8-bit formats,
+and mutter 51.2 and later only give them 8-bit buffers. The daemon also converts 10-bit
+framebuffers (AR30, XR30, AB30, XB30) in case a future evdi offers them. The phone always gets
+8-bit H.264.
+
+mutter 51.0 and 51.1 have a bug ([mutter#5100](https://gitlab.gnome.org/GNOME/mutter/-/work_items/5100)):
+they give evdi outputs a 10-bit buffer, which evdi cannot show, so the monitor stays black and
+gnome-shell logs `Page flip failed`. On these two versions only, `install.sh`'s login hook
+(`system/evdi-aoa-display-env`, a systemd user environment generator) sets
+`MUTTER_DEBUG_MULTI_GPU_FORCE_COPY_MODE=primary-gpu-cpu`. mutter then copies frames for secondary
+GPUs through the CPU, in a format evdi supports. This also applies to other secondary-GPU outputs,
+such as monitors on a laptop's dGPU. Once mutter is 51.2 or later, the hook does nothing.
+
+Versions up to 1.2.3 patched the evdi module instead. Running `sudo ./install.sh` from 1.2.4
+removes the patch tooling (including the Arch pacman hook). The already patched module keeps working
+and is replaced by the stock one at the next evdi update, or right away by reinstalling `evdi-dkms`.
 
 ## Uninstall
 
@@ -113,5 +125,4 @@ adb uninstall org.raven.aoadisplay
 ## License
 
 GPL-3.0-or-later, © 2026 Md. Abdullah Al Mamun <HackerShohag@outlook.com>.
-`system/evdi-format-check.patch` modifies the evdi kernel module and is GPL-2.0-only, like evdi itself.
 The daemon links to libevdi (LGPL-2.1), libusb, GStreamer, x264 and PipeWire.
