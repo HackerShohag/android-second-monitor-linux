@@ -70,7 +70,7 @@ jobs:
       - name: Build from source
         run: |
           scripts/deps.sh build
-          make EVDI=bundled
+          make EVDI=bundled host
           scripts/smoke-test.sh build/evdi-aoa-display
       - uses: actions/download-artifact@v8
         with:
