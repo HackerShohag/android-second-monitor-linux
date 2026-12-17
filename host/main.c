@@ -672,8 +672,12 @@ static bool run_session(struct app *a, libusb_device *dev, bool fresh)
 	bool nudged = fresh; /* only nudge a phone we did not just switch */
 	bool reset = false, hinted = false;
 
-	if (aoa_open(dev, &a->dev) != 0)
+	if (aoa_open(dev, &a->dev) != 0) {
+		/* still re-enumerating, or claimed by another instance: retry,
+		 * but not in a busy loop */
+		sleep_ms(500);
 		return false;
+	}
 	log_info("accessory link up (serial %s)", a->serial_found);
 
 	a->threads_stop = a->dev_gone = a->stalled = a->got_bye = a->want_key = false;
