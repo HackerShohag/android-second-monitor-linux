@@ -34,6 +34,9 @@ static const char *gst_format(uint32_t drm_format)
 	case FOURCC('A', 'R', '3', '0'):
 	case FOURCC('X', 'R', '3', '0'):
 		return "BGR10A2_LE";
+	case FOURCC('A', 'B', '3', '0'):
+	case FOURCC('X', 'B', '3', '0'):
+		return "RGB10A2_LE";
 	default: /* XR24 / AR24 */
 		return "BGRx";
 	}
