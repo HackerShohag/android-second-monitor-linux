@@ -42,13 +42,30 @@ static const char *gst_format(uint32_t drm_format)
 	}
 }
 
+/* x264 unless openh264 was asked for, or x264enc is not installed (Fedora
+ * only ships openh264) */
+static gboolean use_openh264(const struct encoder_opts *o)
+{
+	GstElementFactory *x264;
+
+	if (o->codec)
+		return g_strcmp0(o->codec, "openh264") == 0;
+	x264 = gst_element_factory_find("x264enc");
+	if (x264) {
+		gst_object_unref(x264);
+		return FALSE;
+	}
+	log_info("x264enc not found, using openh264");
+	return TRUE;
+}
+
 static char *pipeline_desc(int w, int h, uint32_t drm_format, const struct encoder_opts *o)
 {
 	int gop = o->fps * o->gop_seconds;
 	char *enc;
 	char *desc;
 
-	if (o->codec && g_strcmp0(o->codec, "openh264") == 0)
+	if (use_openh264(o))
 		enc = g_strdup_printf("openh264enc usage-type=screen complexity=low "
 				      "rate-control=bitrate bitrate=%d gop-size=%d",
 				      o->kbps * 1000, gop);

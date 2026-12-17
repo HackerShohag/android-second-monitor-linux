@@ -772,7 +772,8 @@ static void usage(void)
 	       "                        device connected)\n"
 	       "  -b, --bitrate KBPS    H.264 bitrate (default 8000)\n"
 	       "  -f, --fps N           max frame rate (default 60)\n"
-	       "  -e, --encoder NAME    x264 (default) or openh264\n"
+	       "  -e, --encoder NAME    x264 or openh264 (default: x264 if installed,\n"
+	       "                        else openh264)\n"
 	       "  -w, --wait SECONDS    how long to wait for the phone to appear (default 15)\n"
 	       "  -t, --test-pattern    stream a test pattern instead of an evdi monitor\n"
 	       "  -v, --verbose         debug logging\n"
@@ -794,7 +795,7 @@ int main(int argc, char **argv)
 		{ 0 },
 	};
 	struct app a = {
-		.eo = { .codec = "x264", .kbps = 8000, .fps = 60, .gop_seconds = 5 },
+		.eo = { .codec = NULL, .kbps = 8000, .fps = 60, .gop_seconds = 5 },
 		.wait_s = 15,
 		.grace_s = 5,
 		.evdi = EVDI_INVALID_HANDLE,

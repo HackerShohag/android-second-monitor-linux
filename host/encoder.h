@@ -11,7 +11,7 @@
 typedef struct encoder encoder;
 
 struct encoder_opts {
-	const char *codec; /* "x264" (default) or "openh264" */
+	const char *codec; /* "x264", "openh264", or NULL: x264 if installed, else openh264 */
 	int kbps;
 	int fps;
 	int gop_seconds;
