@@ -1,0 +1,152 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Md. Abdullah Al Mamun <HackerShohag@outlook.com>
+#
+# Builds the PC program and the phone app on every push and pull request.
+# A tag vX.Y.Z also publishes them as a GitHub release.
+#
+# The PC program is Linux-only: it drives the evdi kernel module, which only
+# exists on Linux. The release binaries are built on Ubuntu 22.04 (glibc 2.35)
+# with libevdi linked in, so they run on that and newer distros, and are then
+# tested on each distro below. The phone app runs on any phone, whatever OS
+# the PC uses.
+#
+# Release APKs are signed in CI only when these repository secrets are set:
+#   ANDROID_KEYSTORE_BASE64  the keystore, base64-encoded
+#   ANDROID_KEY_ALIAS, ANDROID_KS_PASS, ANDROID_KEY_PASS
+# Without them, the release gets only the PC program; upload APKs signed
+# locally with `make release`.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pc:
+    name: PC program (${{ matrix.arch }})
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    container: ubuntu:22.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/deps.sh build
+      - run: make EVDI=bundled dist
+      - run: scripts/smoke-test.sh build/evdi-aoa-display
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pc-${{ matrix.arch }}
+          path: build/dist/*.tar.gz
+          if-no-files-found: error
+
+  distros:
+    name: ${{ matrix.image }}
+    needs: pc
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - debian:12
+          - debian:13
+          - ubuntu:22.04
+          - ubuntu:24.04
+          - fedora:latest
+          - archlinux:latest
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build from source
+        run: |
+          scripts/deps.sh build
+          make EVDI=bundled
+          scripts/smoke-test.sh build/evdi-aoa-display
+      - uses: actions/download-artifact@v8
+        with:
+          name: pc-x86_64
+          path: release
+      - name: Run the release binary
+        run: |
+          mkdir release/x && tar -C release/x -xzf release/*.tar.gz
+          scripts/smoke-test.sh release/x/*/build/evdi-aoa-display
+
+  apk:
+    name: Phone app
+    runs-on: ubuntu-24.04
+    outputs:
+      signed: ${{ steps.build.outputs.signed }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install the pinned Android SDK parts
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0" "platforms;android-35" >/dev/null
+      - name: Build both APKs
+        id: build
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KS_PASS: ${{ secrets.ANDROID_KS_PASS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            export KEYSTORE="$RUNNER_TEMP/release.keystore"
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$KEYSTORE"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            # build.sh signs with a throwaway debug key
+            unset KEY_ALIAS KS_PASS KEY_PASS
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+          mkdir -p build/release
+          android/build.sh build/release/evdi-aoa-display-headless.apk headless
+          android/build.sh build/release/evdi-aoa-display-launcher.apk launcher
+          rm -f "$RUNNER_TEMP/release.keystore"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: apk
+          path: build/release/*.apk
+          if-no-files-found: error
+
+  release:
+    name: Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [pc, distros, apk]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        run: |
+          files=(dist/*.tar.gz)
+          if [ "${{ needs.apk.outputs.signed }}" = true ]; then
+            files+=(dist/*.apk)
+          else
+            echo "::warning::APKs not attached: the signing secrets are not set. Upload APKs built with 'make release'."
+          fi
+          gh release view "$TAG" >/dev/null 2>&1 ||
+            gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes
+          gh release upload "$TAG" "${files[@]}" --clobber
