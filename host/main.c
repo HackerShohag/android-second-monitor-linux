@@ -27,10 +27,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
-#define VERSION "1.2.6"
+#define VERSION "1.2.7"
 #define PHONES_FILE "/etc/evdi-aoa-display/phones"
 
 #define PING_INTERVAL_MS   500
@@ -40,8 +41,13 @@
 #define SETTLE_MS          1000  /* after plug-in, before the AOA request */
 #define REENUM_WAIT_MS     4000  /* per AOA request, before trying again */
 /* Handing the phone back to normal USB (file transfer, tethering) */
-#define NO_APP_MS          15000 /* no answer from the app after the switch  */
-#define LEFT_MS            5000  /* app closed by the user, not reopened      */
+#define NO_APP_MS          15000 /* no answer from the app, the first time a
+				    phone is switched on this PC (setup:
+				    Android asks "Open USB Display?")        */
+#define KNOWN_APP_MS       4000  /* same, later: an app set to open for the
+				    accessory answers in about a second     */
+#define STALL_MS           10000 /* app stopped reading video                */
+#define LEFT_MS            1500  /* app closed by the user, not reopened      */
 #define SELF_EXIT_MS       2500  /* gone and back in normal mode this fast:
 				    the USB mode was changed on the phone   */
 #define UNPLUG_MS          3000  /* absent this long = unplugged             */
@@ -672,6 +678,56 @@ static void capture_step(struct app *a)
 
 /* ------------------------------------------------------------------ session */
 
+/* Phones switched before on this PC, whether the app answered or not:
+ * ~/.local/state/evdi-aoa-display/known/SERIAL. Only the first switch of a
+ * phone gets the long wait for the app. */
+static bool known_path(const struct app *a, char *path, size_t n)
+{
+	const char *base = getenv("XDG_STATE_HOME"), *home = getenv("HOME");
+	char serial[sizeof(a->serial_found)];
+	size_t i;
+
+	for (i = 0; a->serial_found[i] && i < sizeof(serial) - 1; i++) {
+		char c = a->serial_found[i];
+		bool ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
+			  (c >= 'A' && c <= 'Z') || c == '-' || c == '_' || c == '.';
+		serial[i] = ok ? c : '_';
+	}
+	serial[i] = 0;
+	if (!i || serial[0] == '.')
+		return false;
+	if (base && base[0] == '/')
+		snprintf(path, n, "%s/evdi-aoa-display/known/%s", base, serial);
+	else if (home && home[0] == '/')
+		snprintf(path, n, "%s/.local/state/evdi-aoa-display/known/%s", home, serial);
+	else
+		return false;
+	return true;
+}
+
+static bool phone_known(const struct app *a)
+{
+	char path[512];
+	return known_path(a, path, sizeof(path)) && access(path, F_OK) == 0;
+}
+
+static void phone_mark_known(const struct app *a)
+{
+	char path[512];
+	FILE *f;
+
+	if (!known_path(a, path, sizeof(path)) || access(path, F_OK) == 0)
+		return;
+	/* create each missing directory of path */
+	for (char *q = strchr(path + 1, '/'); q; q = strchr(q + 1, '/')) {
+		*q = 0;
+		mkdir(path, 0755);
+		*q = '/';
+	}
+	if ((f = fopen(path, "w")))
+		fclose(f);
+}
+
 enum session_end {
 	END_CLOSED,   /* quit, or could not open the accessory */
 	END_GONE,     /* the phone left accessory mode by itself, or was unplugged */
@@ -713,7 +769,8 @@ static enum session_end run_session(struct app *a, libusb_device *dev, bool fres
 	pthread_create(&a->reader_th, NULL, reader_main, a);
 	pthread_create(&a->sender_th, NULL, sender_main, a);
 	wait_since = now_ms();
-	release_at = wait_since + NO_APP_MS; /* 0 = wait for the app forever */
+	/* 0 = wait for the app forever */
+	release_at = wait_since + (phone_known(a) ? KNOWN_APP_MS : NO_APP_MS);
 
 	while (!g_quit && !a->dev_gone) {
 		if (a->got_bye || a->stalled) {
@@ -726,7 +783,7 @@ static enum session_end run_session(struct app *a, libusb_device *dev, bool fres
 			/* screen off: keep the link, the app comes back when the
 			 * screen does. Closed, or stalled: give the phone back. */
 			release_at = left ? wait_since + LEFT_MS
-				   : a->stalled ? wait_since + NO_APP_MS : 0;
+				   : a->stalled ? wait_since + STALL_MS : 0;
 			a->stalled = a->got_bye = false;
 			nudged = true; /* the app exists; let the user reopen it */
 			continue;
@@ -734,6 +791,8 @@ static enum session_end run_session(struct app *a, libusb_device *dev, bool fres
 		if (st == WAIT_HELLO) {
 			if (a->hello_seq != seen_hello) {
 				seen_hello = a->hello_seq;
+				if (!talked)
+					phone_mark_known(a);
 				talked = true;
 				if (display_connect(a) == 0) {
 					st = STREAMING;
@@ -752,6 +811,7 @@ static enum session_end run_session(struct app *a, libusb_device *dev, bool fres
 				continue;
 			}
 			if (release_at && now_ms() > release_at) {
+				phone_mark_known(a);
 				if (!talked)
 					log_info("no answer from the USB Display app on phone %s (not "
 						 "installed, or its prompt not accepted)", a->serial_found);

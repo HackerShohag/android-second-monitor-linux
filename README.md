@@ -147,9 +147,11 @@ monitor goes away.
 - **File transfer, tethering and other USB modes.** In accessory mode the phone can't also do
   file transfer (MTP) or USB tethering, so the PC hands an enrolled phone back to normal USB
   when it isn't being used as a display:
-  - the USB Display app is closed (Back, Home, swiped away), and isn't reopened within 5 s;
-  - the app doesn't answer within 15 s of plugging in (not installed, or its prompt wasn't
-    accepted), or stops responding for 15 s;
+  - the USB Display app is closed (Back, Home, swiped away), and isn't reopened within 1.5 s;
+  - the app doesn't answer within 4 s of plugging in (not installed, or its prompt wasn't
+    accepted), or stops responding for 10 s. The first time a phone is plugged into this PC,
+    the wait is 15 s, to leave time for Android's "Open USB Display?" prompt: tick "Use by
+    default" so later plug-ins open the app by itself, which takes about a second;
   - you pick another mode (File transfer, USB tethering, ...) in the phone's USB settings.
 
   After a hand-back the PC leaves that phone alone until it is unplugged for a few seconds.
@@ -184,6 +186,7 @@ and is replaced by the stock one at the next evdi update, or right away by reins
 ```bash
 sudo ./install.sh --uninstall
 adb uninstall org.raven.aoadisplay
+rm -r ~/.local/state/evdi-aoa-display   # which phones were plugged in before
 ```
 
 ## License
