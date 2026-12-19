@@ -41,6 +41,9 @@ final class Session implements Runnable {
     private static final int MSG_CONFIG = 0x01, MSG_VIDEO = 0x02, MSG_PING = 0x03, MSG_GOODBYE = 0x04;
     private static final int MSG_AUDIO_CONFIG = 0x05, MSG_AUDIO = 0x06;
     private static final int MSG_HELLO = 0x81, MSG_KEYFRAME = 0x82, MSG_BYE = 0x83;
+    /** MSG_BYE reasons: keep the link (screen off), or give the phone back
+     *  to normal USB (the user closed or left the app). */
+    static final int BYE_NONE = 0, BYE_PAUSED = 1, BYE_LEFT = 2;
     private static final int FLAG_KEYFRAME = 0x01;
     private static final int PROTO_VERSION = 2;
     private static final int HELLO_AUDIO = 0x01;
@@ -89,13 +92,13 @@ final class Session implements Runnable {
     }
 
     /** Called from the UI thread; returns once the decoder no longer touches the surface. */
-    void stop(boolean sayBye) {
+    void stop(final int bye) {
         if (!running) return;
         running = false;
-        if (sayBye) {
+        if (bye != BYE_NONE) {
             Thread t = new Thread(new Runnable() {
                 @Override
-                public void run() { send(MSG_BYE, null, 0); }
+                public void run() { send(MSG_BYE, new byte[] { (byte) bye }, 1); }
             });
             t.setDaemon(true);
             t.start();

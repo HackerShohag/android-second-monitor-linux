@@ -1,0 +1,1 @@
+Closing the app now gives the phone back to normal USB, so file transfer and tethering work again. Picking another USB mode on the phone is respected too. Unplug and replug the cable to use the phone as a display again.

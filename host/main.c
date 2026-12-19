@@ -30,7 +30,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define VERSION "1.2.5"
+#define VERSION "1.2.6"
 #define PHONES_FILE "/etc/evdi-aoa-display/phones"
 
 #define PING_INTERVAL_MS   500
@@ -39,6 +39,12 @@
 #define SWITCH_TIMEOUT_MS  10000
 #define SETTLE_MS          1000  /* after plug-in, before the AOA request */
 #define REENUM_WAIT_MS     4000  /* per AOA request, before trying again */
+/* Handing the phone back to normal USB (file transfer, tethering) */
+#define NO_APP_MS          15000 /* no answer from the app after the switch  */
+#define LEFT_MS            5000  /* app closed by the user, not reopened      */
+#define SELF_EXIT_MS       2500  /* gone and back in normal mode this fast:
+				    the USB mode was changed on the phone   */
+#define UNPLUG_MS          3000  /* absent this long = unplugged             */
 
 int g_verbose;
 static volatile sig_atomic_t g_quit;
@@ -67,6 +73,7 @@ struct app {
 	aoa_dev dev;
 	pthread_t reader_th, sender_th;
 	atomic_bool threads_stop, dev_gone, stalled, got_bye, want_key;
+	atomic_int bye_reason;
 	atomic_int hello_seq;
 	atomic_bool waiting; /* reported to the phone in PING flags */
 	pthread_mutex_t hello_lock;
@@ -196,7 +203,9 @@ static void handle_message(struct app *a, uint8_t type, const uint8_t *p, uint32
 		a->want_key = true;
 		break;
 	case MSG_BYE:
-		log_info("phone app closed");
+		a->bye_reason = len >= 1 && p[0] == BYE_LEFT ? BYE_LEFT : BYE_PAUSED;
+		log_info("%s", a->bye_reason == BYE_LEFT ? "phone app closed"
+							  : "phone app paused (screen off)");
 		a->got_bye = true;
 		break;
 	default:
@@ -663,20 +672,37 @@ static void capture_step(struct app *a)
 
 /* ------------------------------------------------------------------ session */
 
-/* Returns true if the session ended because we reset the phone. */
-static bool run_session(struct app *a, libusb_device *dev, bool fresh)
+enum session_end {
+	END_CLOSED,   /* quit, or could not open the accessory */
+	END_GONE,     /* the phone left accessory mode by itself, or was unplugged */
+	END_NUDGED,   /* we reset it so Android re-announces the accessory */
+	END_RELEASED, /* we handed it back to normal USB */
+};
+
+/* A port reset makes Android leave accessory mode and bring back the USB
+ * functions the user picked (MTP, tethering, ...). No root needed. */
+static void usb_reset(struct app *a)
+{
+	pthread_mutex_lock(&a->write_lock);
+	libusb_reset_device(a->dev.h);
+	pthread_mutex_unlock(&a->write_lock);
+	a->dev_gone = true;
+}
+
+static enum session_end run_session(struct app *a, libusb_device *dev, bool fresh)
 {
 	enum state st = WAIT_HELLO;
+	enum session_end end = END_CLOSED;
 	int seen_hello;
-	uint64_t wait_since;
+	uint64_t wait_since, release_at;
 	bool nudged = fresh; /* only nudge a phone we did not just switch */
-	bool reset = false, hinted = false;
+	bool talked = false; /* the app answered in this session */
 
 	if (aoa_open(dev, &a->dev) != 0) {
 		/* still re-enumerating, or claimed by another instance: retry,
 		 * but not in a busy loop */
 		sleep_ms(500);
-		return false;
+		return END_CLOSED;
 	}
 	log_info("accessory link up (serial %s)", a->serial_found);
 
@@ -687,12 +713,28 @@ static bool run_session(struct app *a, libusb_device *dev, bool fresh)
 	pthread_create(&a->reader_th, NULL, reader_main, a);
 	pthread_create(&a->sender_th, NULL, sender_main, a);
 	wait_since = now_ms();
+	release_at = wait_since + NO_APP_MS; /* 0 = wait for the app forever */
 
 	while (!g_quit && !a->dev_gone) {
+		if (a->got_bye || a->stalled) {
+			bool left = a->got_bye && a->bye_reason == BYE_LEFT;
+			if (st == STREAMING)
+				display_disconnect(a);
+			st = WAIT_HELLO;
+			a->waiting = true;
+			wait_since = now_ms();
+			/* screen off: keep the link, the app comes back when the
+			 * screen does. Closed, or stalled: give the phone back. */
+			release_at = left ? wait_since + LEFT_MS
+				   : a->stalled ? wait_since + NO_APP_MS : 0;
+			a->stalled = a->got_bye = false;
+			nudged = true; /* the app exists; let the user reopen it */
+			continue;
+		}
 		if (st == WAIT_HELLO) {
 			if (a->hello_seq != seen_hello) {
 				seen_hello = a->hello_seq;
-				a->stalled = a->got_bye = false;
+				talked = true;
 				if (display_connect(a) == 0) {
 					st = STREAMING;
 					a->waiting = false;
@@ -705,31 +747,26 @@ static bool run_session(struct app *a, libusb_device *dev, bool fresh)
 			if (!nudged && now_ms() - wait_since > 3000) {
 				nudged = true;
 				log_info("phone app not running, re-announcing accessory");
-				pthread_mutex_lock(&a->write_lock);
-				libusb_reset_device(a->dev.h);
-				pthread_mutex_unlock(&a->write_lock);
-				reset = true;
-				a->dev_gone = true;
+				usb_reset(a);
+				end = END_NUDGED;
 				continue;
 			}
-			if (!hinted && now_ms() - wait_since > 15000) {
-				hinted = true;
-				log_info("no answer from the USB Display app on phone %s: install it, "
-					 "or accept its prompt on the phone; waiting", a->serial_found);
+			if (release_at && now_ms() > release_at) {
+				if (!talked)
+					log_info("no answer from the USB Display app on phone %s (not "
+						 "installed, or its prompt not accepted)", a->serial_found);
+				log_info("handing phone %s back to normal USB (file transfer, "
+					 "tethering); unplug and replug it to use it as a display",
+					 a->serial_found);
+				usb_reset(a);
+				end = END_RELEASED;
+				continue;
 			}
 			sleep_ms(50);
 			continue;
 		}
 
 		/* STREAMING */
-		if (a->got_bye || a->stalled) {
-			display_disconnect(a);
-			st = WAIT_HELLO;
-			a->waiting = true;
-			wait_since = now_ms();
-			nudged = true; /* the app exists; let the user reopen it */
-			continue;
-		}
 		if (a->hello_seq != seen_hello) {
 			/* app restarted without saying goodbye: fresh stream */
 			seen_hello = a->hello_seq;
@@ -755,9 +792,13 @@ static bool run_session(struct app *a, libusb_device *dev, bool fresh)
 	pthread_join(a->reader_th, NULL);
 	display_disconnect(a);
 	aoa_close(&a->dev);
-	if (!reset)
-		log_info("%s", a->dev_gone ? "phone disconnected" : "session closed");
-	return reset;
+	if (end == END_CLOSED && a->dev_gone) {
+		end = END_GONE;
+		log_info("phone left accessory mode");
+	} else if (end == END_CLOSED) {
+		log_info("session closed");
+	}
+	return end;
 }
 
 /* --------------------------------------------------------------------- main */
@@ -807,7 +848,9 @@ int main(int argc, char **argv)
 	struct sigaction sa = { .sa_handler = on_signal };
 	int c, switches = 0, busy = 0, rc = 0;
 	bool fresh = false, gave_up = false;
-	uint64_t seen_normal_ms = 0, next_switch_ms = 0;
+	/* hold: leave the phone in normal USB mode until it is unplugged */
+	bool hold = false;
+	uint64_t seen_normal_ms = 0, next_switch_ms = 0, absent_since = 0, left_ms = 0;
 	uint64_t deadline;
 
 	while ((c = getopt_long(argc, argv, "s:b:f:e:w:tvVh", opts, NULL)) != -1) {
@@ -859,22 +902,44 @@ int main(int argc, char **argv)
 			break;
 		}
 		if (fr == FIND_NONE) {
-			if (gave_up) {
-				/* unplugged after we gave up: the next plug-in starts over */
-				gave_up = false;
+			uint64_t now = now_ms();
+
+			if (!absent_since)
+				absent_since = now;
+			/* a reset or a USB mode change re-enumerates the phone within
+			 * about a second; gone for longer means unplugged, and the
+			 * next plug-in starts over */
+			if ((gave_up || hold) && now - absent_since >= UNPLUG_MS) {
+				gave_up = hold = false;
 				switches = busy = 0;
 				seen_normal_ms = next_switch_ms = 0;
 			}
-			if (now_ms() > deadline) {
+			if (now > deadline) {
 				log_info("phone %s not present, exiting", a.serial ? a.serial : "");
 				break;
 			}
 			sleep_ms(250);
 			continue;
 		}
+		absent_since = 0;
 		if (fr == FIND_NORMAL) {
 			uint64_t now = now_ms();
 
+			/* back in normal mode right after leaving accessory mode on
+			 * its own: the user picked File transfer, tethering, ... in
+			 * the phone's USB settings. Respect that. */
+			if (left_ms && now - left_ms < SELF_EXIT_MS && !hold) {
+				log_info("phone %s switched to another USB mode; leaving it alone "
+					 "until it is unplugged", a.serial_found);
+				hold = true;
+			}
+			left_ms = 0;
+			if (hold) {
+				deadline = now + (uint64_t)a.grace_s * 1000;
+				libusb_unref_device(dev);
+				sleep_ms(500);
+				continue;
+			}
 			if (!seen_normal_ms)
 				seen_normal_ms = now;
 			deadline = now + SWITCH_TIMEOUT_MS;
@@ -911,11 +976,25 @@ int main(int argc, char **argv)
 			continue;
 		}
 
+		left_ms = 0;
+		if (hold) {
+			/* still in accessory mode after we handed it back (the reset
+			 * did not take): wait, without talking to it */
+			deadline = now_ms() + (uint64_t)a.grace_s * 1000;
+			libusb_unref_device(dev);
+			sleep_ms(500);
+			continue;
+		}
 		switches = busy = 0;
 		gave_up = false;
 		seen_normal_ms = next_switch_ms = 0;
-		fresh = run_session(&a, dev, fresh);
+		enum session_end end = run_session(&a, dev, fresh);
 		libusb_unref_device(dev);
+		fresh = end == END_NUDGED;
+		if (end == END_RELEASED)
+			hold = true;
+		else if (end == END_GONE)
+			left_ms = now_ms();
 		deadline = now_ms() + (uint64_t)a.grace_s * 1000;
 	}
 

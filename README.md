@@ -127,7 +127,8 @@ is plugged in, and adds the phone's speaker.
 
 Plugging in the phone does everything: udev starts `evdi-aoa-display@SERIAL.service` (a systemd
 user service), the phone switches to accessory mode, the app opens, and a new monitor appears
-in GNOME Settings → Displays. Unplug the phone, or turn off its screen, and the monitor goes away.
+in GNOME Settings → Displays. Unplug the phone, close the app, or turn off its screen, and the
+monitor goes away.
 
 - The phone's native resolution is the default. Lower and higher modes are offered too, from
   about 736×414 up to the largest its video decoder can play, both in the phone's aspect ratio
@@ -143,6 +144,18 @@ in GNOME Settings → Displays. Unplug the phone, or turn off its screen, and th
 - Only phones enrolled by `install.sh` are switched to accessory mode. Other USB/Android devices
   are never touched. To add a phone, plug it in with USB debugging on and run `sudo ./install.sh`
   again, or `sudo ./install.sh SERIAL`. Until a phone is enrolled, plugging it in does nothing.
+- **File transfer, tethering and other USB modes.** In accessory mode the phone can't also do
+  file transfer (MTP) or USB tethering, so the PC hands an enrolled phone back to normal USB
+  when it isn't being used as a display:
+  - the USB Display app is closed (Back, Home, swiped away), and isn't reopened within 5 s;
+  - the app doesn't answer within 15 s of plugging in (not installed, or its prompt wasn't
+    accepted), or stops responding for 15 s;
+  - you pick another mode (File transfer, USB tethering, ...) in the phone's USB settings.
+
+  After a hand-back the PC leaves that phone alone until it is unplugged for a few seconds.
+  Plug it back in to use it as a display again. Turning the screen off doesn't hand it back:
+  the display returns when the screen comes back on. Apps before 1.2.6 can't tell closing from
+  the screen turning off, so update the app on every phone.
 - Logs: `journalctl --user -u 'evdi-aoa-display@*'`.
 - Manual run: `evdi-aoa-display --serial SERIAL [--bitrate 8000] [--fps 60] [--encoder x264|openh264] [--test-pattern] [-v]`.
   The encoder is x264 when it is installed, otherwise openh264.

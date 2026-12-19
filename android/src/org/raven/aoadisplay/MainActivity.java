@@ -45,6 +45,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Se
     private SurfaceView view;
     private Surface surface;
     private boolean resumed;
+    private boolean userLeaving;
     private boolean permissionAsked;
     private int openRetries;
     private Session session;
@@ -54,7 +55,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Se
         public void onReceive(Context ctx, Intent intent) {
             String action = intent.getAction();
             if (UsbManager.ACTION_USB_ACCESSORY_DETACHED.equals(action)) {
-                stopSession(false);
+                stopSession(Session.BYE_NONE);
                 finishAndRemoveTask();
             } else if (ACTION_PERMISSION.equals(action)) {
                 if (intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)) {
@@ -121,20 +122,35 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Se
     protected void onResume() {
         super.onResume();
         resumed = true;
+        userLeaving = false;
         hideSystemUi();
         maybeStart();
+    }
+
+    /** Home, Recents or another app picked by the user; not called for an
+     *  incoming call or the screen turning off. */
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        userLeaving = true;
     }
 
     @Override
     protected void onPause() {
         resumed = false;
-        stopSession(true);
+        // Closed or left by the user: the PC gives the phone back to normal
+        // USB (file transfer, tethering). Otherwise it waits for us.
+        stopSession(byeReason());
         super.onPause();
+    }
+
+    private int byeReason() {
+        return isFinishing() || userLeaving ? Session.BYE_LEFT : Session.BYE_PAUSED;
     }
 
     @Override
     protected void onDestroy() {
-        stopSession(false);
+        stopSession(Session.BYE_NONE);
         unregisterReceiver(receiver);
         super.onDestroy();
         if (isFinishing()) {
@@ -171,7 +187,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Se
 
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
-        stopSession(true);
+        stopSession(byeReason());
         surface = null;
     }
 
@@ -190,7 +206,8 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Se
 
         UsbAccessory acc = findAccessory();
         if (acc == null) {
-            showStatus("USB Display\nWaiting for the computer…");
+            showStatus("USB Display\nWaiting for the computer…\n\n"
+                    + "Already connected? Unplug the cable and plug it back in.");
             return;
         }
         if (!usb.hasPermission(acc)) {
@@ -256,10 +273,10 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Se
         return friendly;
     }
 
-    private void stopSession(boolean sayBye) {
+    private void stopSession(int bye) {
         ui.removeCallbacks(retry);
         if (session != null) {
-            session.stop(sayBye);
+            session.stop(bye);
             session = null;
         }
     }

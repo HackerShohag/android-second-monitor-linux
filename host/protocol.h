@@ -38,8 +38,12 @@ enum {
 	                        then optionally u8 desc_len, desc[desc_len]: a
 	                        readable phone name ("Samsung SM-G532G/DS (grandpplte)") */
 	MSG_KEYFRAME = 0x82, /* decoder needs an IDR frame                             */
-	MSG_BYE      = 0x83, /* app is going away (paused / closed)                    */
+	MSG_BYE      = 0x83, /* app is going away; optional payload: u8 reason (BYE_*) */
 };
+
+/* MSG_BYE reasons. No payload (apps before 1.2.6) means BYE_PAUSED. */
+#define BYE_PAUSED 1 /* screen off or a call: the app comes back, keep the link    */
+#define BYE_LEFT   2 /* the user closed or left the app: hand the phone back to USB */
 
 #define FLAG_KEYFRAME 0x01
 #define HELLO_AUDIO   0x01 /* phone can play MSG_AUDIO */
